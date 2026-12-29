@@ -5,13 +5,27 @@
 
 ## 功能
 
-- **小说模式**：读 SD 卡 `/novels/*.txt`（UTF-8）。8KB 窗口分段读取，翻到窗口末尾自动接下一段；分页由代码按字宽计算
+- **小说模式**：读 SD 卡 `/novels/*.txt`（UTF-8）。8KB 窗口分段读取，翻到窗口末尾自动接下一段，也能回上一段（`g_winStarts` 窗口起点历史 + `load_prev_window`）
+  - 页脚显示「约第 X / Y 页」：用当前窗口的 页数/字节数 比例估算全书总页数
+  - 分页由代码按字宽计算（`paginate`）
 - **漫画模式**：`/comics/<名称>/*.jpg`
 - **画图**：240 x g_drawH 画布（动态高度，内存不够自动降），5 色，保存到 `/drawings/draw_00N.bmp`
 - **画作画廊**：浏览画过的 BMP
-- **贪吃蛇**：24x20 格，最高分存 Preferences
-- 亮度滑块 / 自动亮度（LDR）/ 屏幕超时灭火 / BOOT 键开关屏（toggle）/ 触摸震动
+- **游戏菜单（10 个）**：
+  - 贪吃蛇（24x20，最高分存 Preferences）
+  - 五子棋（11x11，双人 / 人机，人机 0.5s 延迟）
+  - 扫雷（9x9，10 雷，标记模式）
+  - 2048（4x4，方向键）
+  - 俄罗斯方块（10x20，自动下落 0.7s）
+  - 打砖块（4 行 x 8 列砖，3 条命，触摸拖挡板）
+  - 推箱子（7 关，按钮 + 滑动）
+  - 井字棋（3x3，双人 / 人机）
+  - 记忆翻牌（4x4，8 对）
+  - 华容道（横刀立马布局，点选方块 + 十字方向键）
+  - 所有游戏退出时都会删屏 + free 画布 buffer（避免内存不够）
+- 亮度滑块 / 自动亮度（LDR）/ 屏幕超时熄屏 / BOOT 键开关屏（toggle）/ 触摸震动（画图、打砖块不震）
 - 时间显示（WiFi 连接 NTP 后）
+- 蓝牙功能已移除（2026-12-29）
 
 ## 文件
 
@@ -20,8 +34,8 @@
 | `sketch_ebook.ino` | 主程序（全部逻辑） |
 | `font_multi16.c` | 16px 中文字库（simsun，bpp2），主字体 |
 | `font_extra16.c` | 补充字库（72 个缺字），通过 `font_multi16.fallback` 挂上 |
-| `font_ui22.c` | 22px UI 字体 |
-| `lv_conf.h` | LVGL 配置（LV_MEM_SIZE 48KB） |
+| `font_ui22.c` | 22px UI 字体（菜单标题等） |
+| `lv_conf.h` | LVGL 配置（LV_MEM_SIZE 64KB） |
 | `novel.h` | 内置样本文字 |
 | `splash.h` | 开机 splash 图 |
 
@@ -40,17 +54,33 @@ ESP32 Arduino core：esp32:esp32 1.0.4。
 
 - **TXT 文件名请用 ASCII**（如 `bainian.txt`）。ESP32 core 1.0.4 的 FATFS 对 GBK 中文长文件名支持有问题：
   readdir 能扫到名字，但 `SD.open()` 会 ENOENT（打不开）。正文必须是 UTF-8。
-- 长文本按 **8KB 窗口**读取（内存限制：LVGL 池 48KB + heap ~120KB）。
-- 退出阅读 / 书单时会删掉对应 LVGL 屏并清空 pages/chapters，否则 LVGL 内存池会满导致进画图时崩溃。
-- 震动：脉宽 duty 40 (PWM 200Hz)，300ms 冷却；电量 < 3600mV 不震；画图屏不震。
+- 长文本按 **8KB 窗口**读取（内存限制；LVGL 池 64KB，heap 有限）。
+- 退出阅读 / 书单 / 游戏时会删掉对应 LVGL 屏并清空 pages/chapters 或 free buffer，否则 LVGL 内存池会满导致卡死/崩溃。
+- 游戏画布的 zoom 要按「**中心 = pos + pivot（不乘 zoom）**」计算位置（LVGL 8 的 img zoom 绕中心缩放）。
+- 震动：脉宽 duty 40 (PWM 200Hz)，300ms 冷却；电量 < 3600mV 不震；画图屏、打砖块屏不震。
 - 字库缺字时可用 lv_font_conv 补：
   ```
   node lv_font_conv.js --no-compress --format lvgl --bpp 2 --size 16 \
     --font simsun.ttf --symbols "<缺的字>" --lv-font-name font_extra16 -o font_extra16.c
   ```
   然后在 font_multi16.c 里 `LV_FONT_DECLARE(font_extra16);` 并 `.fallback = &font_extra16;`
+- `LV_SYMBOL_*` 图标要用 LVGL 默认字体（不能设 font_multi16），否则显示方块。
 - 引脚定义见 sketch 内注释（背光 LEDC ch0 GPIO21，震动 GPIO26，SD CS 5，电池 ADC IO35，USB 检测 IO22，LDR IO34，BOOT IO0）。
+
+## 更新日志
+
+### 2026-12-29
+- 移除蓝牙功能（省 ~19KB RAM，固件 1.99MB）
+- 修 32 页窗口末崩溃（延迟删旧屏）
+- 新增 上一页回上一段（load_prev_window + 窗口起点历史）
+- 页脚改为「约第 X / Y 页」全书估算页数
+- 新增游戏菜单 + 10 个游戏（贪吃蛇、五子棋、扫雷、2048、俄罗斯方块、打砖块、推箱子、井字棋、记忆翻牌、华容道）
+- 游戏退出时删屏 + free buffer（内存回收）
+- 字库 font_ui22 补了 游戏/五子棋/扫雷/俄罗斯方块/打砖块/推箱子/井字棋/记忆翻牌/华容道 等字
+- 打砖块禁用震动；华容道改为点选方块 + 十字方向键
+- 移除状态栏蓝牙图标
+- LV_MEM_SIZE 48KB -> 64KB
 
 ## License
 
-无（仅源码分享，供学习参考）。
+MIT License（见 LICENSE 文件）

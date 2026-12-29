@@ -5,7 +5,6 @@
 #include <SD.h>
 #include <WiFi.h>
 #include <Preferences.h>
-#include <BluetoothSerial.h>
 #include <esp_wifi.h>
 #include "sd_diskio.h"
 #include "ff.h"
@@ -101,7 +100,6 @@ static int g_curBright = 160;
 static lv_obj_t *lbl_sleep = NULL;
 static bool g_sliderLock = false;
 
-static BluetoothSerial SerialBT;
 static Preferences g_prefs;
 static String g_savedSSID;
 static String g_savedPWD;
@@ -109,15 +107,6 @@ static bool g_ntpStarted = false;
 static bool g_wifiOff = false;
 static unsigned long g_ntpOkAt = 0;
 static unsigned long g_lastWifiTry = 0;
-static bool g_btOn = false;
-static bool g_btMode = false;
-static lv_obj_t *scr_bt = NULL;
-static lv_obj_t *sw_bt = NULL;
-static lv_obj_t *lbl_bt_status = NULL;
-static File g_btFile;
-static unsigned long g_btLastWrite = 0;
-static size_t g_btBytes = 0;
-static bool g_btClient = false;
 
 static String g_wifiSSID;
 static String g_wifiSSIDs[12];
@@ -146,8 +135,6 @@ static void build_wifi();
 static void show_wifi();
 static void show_pass_screen(const String &ssid);
 static void do_wifi_connect(const char *pwd);
-static void build_bt();
-static void show_bt();
 static void build_fmt();
 static void open_book(int idx);
 static void build_booklist();
@@ -158,7 +145,19 @@ static void scanComics();
 static bool build_draw_screen();
 static void home_draw_cb(lv_event_t *e);
 static bool inDrawScreen();
+static bool inBreakoutScreen();
 static void home_snake_cb(lv_event_t *e);
+static void home_games_cb(lv_event_t *e);
+static void home_gomoku_cb(lv_event_t *e);
+static void home_mines_cb(lv_event_t *e);
+static void home_2048_cb(lv_event_t *e);
+static void home_tetris_cb(lv_event_t *e);
+static void home_breakout_cb(lv_event_t *e);
+static void home_sokoban_cb(lv_event_t *e);
+static void home_ttt_cb(lv_event_t *e);
+static void home_mm_cb(lv_event_t *e);
+static void home_kl_cb(lv_event_t *e);
+static lv_obj_t *scr_games = NULL;
 
 static const char* SAMPLE_TEXT =
   "《测试样本》\n"
@@ -196,6 +195,7 @@ static unsigned long g_vibLastMs = 0;
 static void vib_trigger(int ms) {
   if (g_sleeping) return;
   if (inDrawScreen()) return;
+  if (inBreakoutScreen()) return;
   if (g_battMv > 0 && g_battMv < 3600) return;
   if (millis() - g_vibLastMs < 300) return;
   g_vibLastMs = millis();
@@ -270,7 +270,6 @@ static void add_statusbar(lv_obj_t *scr) {
   { time_t tn = time(nullptr);
     if (tn > 1700000000) { struct tm *tm2 = localtime(&tn); char tb0[8]; snprintf(tb0, sizeof(tb0), "%02d:%02d", tm2->tm_hour, tm2->tm_min); lv_label_set_text(clk, tb0); } }
   if (n_clock < 24) { lbl_clock[n_clock] = clk; clk_owner[n_clock] = scr; n_clock++; }
-  mk_label(scr, LV_SYMBOL_BLUETOOTH, NULL, 0x5A6B7A, 150, 2);
   mk_label(scr, LV_SYMBOL_WIFI, NULL, 0x5A6B7A, 168, 2);
   lv_obj_t *bat = mk_label(scr, LV_SYMBOL_BATTERY_FULL, NULL, 0x5A6B7A, 186, 2);
   lv_obj_t *bp = mk_label(scr, "--%", NULL, 0x9FB0C0, 206, 3);
@@ -320,7 +319,6 @@ static void show_placeholder(const char *txt) {
   lv_scr_load(scr_placeholder);
 }
 static void home_comic_cb(lv_event_t *e) { scanComics(); build_comiclist(); lv_scr_load(scr_comiclist); }
-static void bt_placeholder_cb(lv_event_t *e) { show_bt(); }
 static void fmt_placeholder_cb(lv_event_t *e) { lv_scr_load(scr_fmt); }
 
 /* ---------- brightness ---------- */
@@ -470,7 +468,7 @@ static void build_home() {
   build_mode_card(scr_home, 162, 0xF5A623, LV_SYMBOL_IMAGE, "漫画模式", "漫滑画质，流畅翻页", home_comic_cb);
 
   mk_tool_btn(scr_home, 6, 112, LV_SYMBOL_EDIT, "画图", home_draw_cb);
-  mk_tool_btn(scr_home, 122, 112, LV_SYMBOL_PLAY, "贪吃蛇", home_snake_cb);
+  mk_tool_btn(scr_home, 122, 112, LV_SYMBOL_PLAY, "游戏", home_games_cb);
 
 
   mk_label(scr_home, "亮度", &font_multi16, 0xFFFFFF, 4, 296);
@@ -538,17 +536,8 @@ static void build_settings() {
   mk_label(r1, "连接Wi-Fi网络", &font_multi16, 0x9FB0C0, 44, 21);
   mk_label(r1, LV_SYMBOL_RIGHT, NULL, 0x9FB0C0, 214, 12);
 
-  // 2 蓝牙连接
-  lv_obj_t *r2 = setting_row(92);
-  lv_obj_add_flag(r2, LV_OBJ_FLAG_CLICKABLE);
-  lv_obj_add_event_cb(r2, bt_placeholder_cb, LV_EVENT_CLICKED, NULL);
-  setting_icon(r2, 0x2F9BFF, LV_SYMBOL_BLUETOOTH);
-  mk_label(r2, "蓝牙连接", &font_multi16, 0xFFFFFF, 44, 2);
-  mk_label(r2, "连接蓝牙设备", &font_multi16, 0x9FB0C0, 44, 21);
-  mk_label(r2, LV_SYMBOL_RIGHT, NULL, 0x9FB0C0, 214, 12);
-
   // 3 亮度调节
-  lv_obj_t *r3 = setting_row(136);
+  lv_obj_t *r3 = setting_row(92);
   setting_icon(r3, 0xF5C518, LV_SYMBOL_EYE_OPEN);
   mk_label(r3, "亮度调节", &font_multi16, 0xFFFFFF, 44, 10);
   slider_set = lv_slider_create(r3);
@@ -561,7 +550,7 @@ static void build_settings() {
   lbl_pct_set = mk_label(r3, b, &font_multi16, 0xFFFFFF, 196, 10);
 
   // 4 自动亮度
-  lv_obj_t *r4 = setting_row(180);
+  lv_obj_t *r4 = setting_row(136);
   setting_icon(r4, 0x8899AA, LV_SYMBOL_EYE_OPEN);
   mk_label(r4, "自动亮度", &font_multi16, 0xFFFFFF, 44, 2);
   mk_label(r4, "根据环境自动调节", &font_multi16, 0x9FB0C0, 44, 21);
@@ -572,7 +561,7 @@ static void build_settings() {
   lv_obj_add_event_cb(sw_auto, sw_auto_cb, LV_EVENT_VALUE_CHANGED, NULL);
 
   // 5 格式化TF卡
-  lv_obj_t *r5 = setting_row(268);
+  lv_obj_t *r5 = setting_row(224);
   lv_obj_set_style_border_color(r5, lv_color_hex(0xE04848), 0);
   lv_obj_add_flag(r5, LV_OBJ_FLAG_CLICKABLE);
   lv_obj_add_event_cb(r5, fmt_placeholder_cb, LV_EVENT_CLICKED, NULL);
@@ -582,7 +571,7 @@ static void build_settings() {
   mk_label(r5, LV_SYMBOL_RIGHT, NULL, 0x9FB0C0, 214, 12);
 
   // 6 定时息屏
-  lv_obj_t *r6 = setting_row(224);
+  lv_obj_t *r6 = setting_row(180);
   lv_obj_add_flag(r6, LV_OBJ_FLAG_CLICKABLE);
   lv_obj_add_event_cb(r6, sleep_sel_open_cb, LV_EVENT_CLICKED, NULL);
   setting_icon(r6, 0x8E7CFF, LV_SYMBOL_POWER);
@@ -636,8 +625,6 @@ static void wifi_scan_fill() {
 
 static void show_wifi() {
   g_wifiOff = false; g_ntpOkAt = 0;
-  if (g_btMode) { lv_label_set_text(wifi_status_lbl, "蓝牙模式中"); lv_scr_load(scr_wifi); return; }
-  if (g_btOn) { SerialBT.end(); g_btOn = false; if (sw_bt) lv_obj_clear_state(sw_bt, LV_STATE_CHECKED); if (lbl_bt_status) lv_label_set_text(lbl_bt_status, "蓝牙已关闭"); }
   lv_scr_load(scr_wifi);
   wifi_scan_fill();
 }
@@ -720,46 +707,6 @@ static void do_wifi_connect(const char *pwd) {
   }
 }
 
-/* ---------- Bluetooth ---------- */
-static void bt_switch_cb(lv_event_t *e) {
-  bool want = lv_obj_has_state(sw_bt, LV_STATE_CHECKED);
-  Serial.print("BT toggle -> reboot want="); Serial.println(want);
-  g_prefs.begin("app", false); g_prefs.putBool("bt_on", want); g_prefs.end();
-  delay(200);
-  ESP.restart();
-}
-
-static void show_bt() { lv_scr_load(scr_bt); }
-
-static void build_bt() {
-  scr_bt = lv_obj_create(NULL);
-  lv_obj_set_style_bg_color(scr_bt, lv_color_hex(0x1C2430), 0);
-  add_statusbar(scr_bt);
-  mk_label(scr_bt, "蓝牙连接", &font_ui22, 0xFFFFFF, 70, 24);
-  lv_obj_t *back = mk_label(scr_bt, LV_SYMBOL_LEFT, NULL, 0xFFFFFF, 8, 30);
-  lv_obj_add_flag(back, LV_OBJ_FLAG_CLICKABLE);
-  lv_obj_add_event_cb(back, wifi_back_cb, LV_EVENT_CLICKED, NULL);
-
-  lv_obj_t *r1 = lv_obj_create(scr_bt);
-  lv_obj_set_size(r1, 232, 46);
-  lv_obj_set_pos(r1, 4, 56);
-  lv_obj_set_style_radius(r1, 10, 0);
-  lv_obj_set_style_bg_color(r1, lv_color_hex(0x26313E), 0);
-  lv_obj_set_style_border_color(r1, lv_color_hex(0x3C4C5C), 0);
-  lv_obj_set_style_border_width(r1, 2, 0);
-  lv_obj_set_style_pad_all(r1, 0, 0);
-  lv_obj_clear_flag(r1, LV_OBJ_FLAG_SCROLLABLE);
-  mk_label(r1, "蓝牙 已开启", &font_multi16, 0xFFFFFF, 10, 12);
-  sw_bt = lv_switch_create(r1);
-  lv_obj_set_size(sw_bt, 44, 22);
-  lv_obj_set_pos(sw_bt, 184, 12);
-  lv_obj_add_event_cb(sw_bt, bt_switch_cb, LV_EVENT_VALUE_CHANGED, NULL);
-
-  lbl_bt_status = mk_label(scr_bt, "等待连接...", &font_multi16, 0x9FB0C0, 8, 110);
-  mk_label(scr_bt, "设备名: CYD-Ebook", &font_multi16, 0xFFFFFF, 8, 136);
-  mk_label(scr_bt, "手机用蓝牙串口App连接", &font_multi16, 0x9FB0C0, 8, 170);
-  mk_label(scr_bt, "发送 txt 内容 保存到SD", &font_multi16, 0x9FB0C0, 8, 194);
-}
 /* ---------- format TF card ---------- */
 static int wipe_dir(const String &path) {
   int n = 0;
@@ -916,6 +863,9 @@ static int g_loadedChapter = 0;
 static int g_loadedPage = 0;
 static int g_winNext = 0;
 static bool g_winMore = false;
+static int g_winStart = 0;
+static int g_winFileSize = 0;
+static std::vector<int> g_winStarts;
 static int g_bookIdx = -1;
 
 static void gotoChapter(int ci, int pg);
@@ -963,6 +913,8 @@ static bool load_window(int idx, int start, String &content) {
   int fsz = (int)f.size();
   if (start < 0) start = 0;
   if (start >= fsz) { f.close(); return false; }
+  g_winStart = start;
+  g_winFileSize = fsz;
   int want = fsz - start; if (want > 8000) want = 8000;
   f.seek(start);
   content.reserve(want + 16);
@@ -998,8 +950,24 @@ static bool load_next_window() {
   if (!load_window(g_bookIdx, g_winNext, content)) return false;
   splitChapters(content);
   content = String();
+  if (g_winStarts.empty() || g_winStarts.back() != g_winStart) g_winStarts.push_back(g_winStart);
   g_chapter = 0; g_chapterTop = 0;
   gotoChapter(0, 0);
+  return true;
+}
+
+static bool load_prev_window() {
+  if (g_bookIdx < 0 || g_winStarts.size() < 2) return false;
+  int st = g_winStarts[g_winStarts.size() - 2];
+  g_pages.clear(); g_pages.shrink_to_fit();
+  g_chapters.clear(); g_chapters.shrink_to_fit();
+  String content;
+  if (!load_window(g_bookIdx, st, content)) return false;
+  splitChapters(content);
+  content = String();
+  g_winStarts.pop_back();
+  g_chapter = 0; g_chapterTop = 0;
+  gotoChapter(0, 9999);
   return true;
 }
 
@@ -1048,7 +1016,17 @@ static void show_page() {
   lv_label_set_text(lbl_text, g_pages[g_page].c_str());
   if (lbl_chapter) lv_label_set_text(lbl_chapter, g_chapters[g_chapter].title.c_str());
   if (lbl_pageind) {
-    char st[32]; snprintf(st, sizeof(st), "%d / %d", g_page + 1, (int)g_pages.size());
+    char st[48];
+    if (g_winFileSize > 0 && g_winNext > g_winStart) {
+      int winb = g_winNext - g_winStart;
+      int total = (int)((long long)g_winFileSize * (int)g_pages.size() / winb);
+      if (total < (int)g_pages.size()) total = (int)g_pages.size();
+      int cur = (int)((long long)g_winStart * total / g_winFileSize) + g_page + 1;
+      if (cur > total) cur = total;
+      snprintf(st, sizeof(st), "约第 %d / %d 页", cur, total);
+    } else {
+      snprintf(st, sizeof(st), "%d / %d", g_page + 1, (int)g_pages.size());
+    }
     lv_label_set_text(lbl_pageind, st);
   }
   if (g_bookPath.length()) save_progress(g_bookPath, g_chapter * 1000 + g_page);
@@ -1062,6 +1040,7 @@ static void reader_box_click_cb(lv_event_t *e) {
   if (pt.x < screenWidth / 2) {
     if (g_page > 0) { g_page--; show_page(); }
     else if (g_chapter > 0) gotoChapter(g_chapter - 1, 9999);
+    else load_prev_window();
   } else {
     if (g_page < (int)g_pages.size() - 1) { g_page++; show_page(); }
     else if (g_chapter < (int)g_chapters.size() - 1) gotoChapter(g_chapter + 1, 0);
@@ -1072,6 +1051,7 @@ static void reader_box_click_cb(lv_event_t *e) {
 static void reader_prev_page_cb(lv_event_t *e) {
   if (g_page > 0) { g_page--; show_page(); }
   else if (g_chapter > 0) gotoChapter(g_chapter - 1, 9999);
+  else load_prev_window();
 }
 static void reader_next_page_cb(lv_event_t *e) {
   if (g_page < (int)g_pages.size() - 1) { g_page++; show_page(); }
@@ -1090,6 +1070,8 @@ static void reader_exit_cb(lv_event_t *e) {
 }
 static void reader_settings_cb(lv_event_t *e) { lv_scr_load(scr_settings); }
 
+static lv_obj_t *g_oldReaderScr = NULL;
+
 static void gotoChapter(int ci, int pg) {
   if (ci < 0) ci = 0;
   if (ci >= (int)g_chapters.size()) ci = (int)g_chapters.size() - 1;
@@ -1102,6 +1084,7 @@ static void gotoChapter(int ci, int pg) {
   build_reader_screen();
   show_page();
   lv_scr_load(scr_reader);
+  if (g_oldReaderScr) { lv_obj_del(g_oldReaderScr); g_oldReaderScr = NULL; }
 }
 
 static lv_obj_t *mk_nav_btn(lv_obj_t *p, int x, int y, int w, int h, bool arrowLeft, const char *txt, lv_event_cb_t cb) {
@@ -1126,7 +1109,7 @@ static lv_obj_t *mk_nav_btn(lv_obj_t *p, int x, int y, int w, int h, bool arrowL
 }
 
 static void build_reader_screen() {
-  if (scr_reader) { purge_status(scr_reader); lv_obj_del(scr_reader); scr_reader = NULL; }
+  if (scr_reader) { purge_status(scr_reader); g_oldReaderScr = scr_reader; scr_reader = NULL; }
   scr_reader = lv_obj_create(NULL);
   lv_obj_set_style_bg_color(scr_reader, lv_color_hex(0x1C2430), 0);
   add_statusbar(scr_reader);
@@ -1303,12 +1286,14 @@ static void open_book(int idx) {
     g_title = "样本";
   } else {
     if (!load_window(idx, 0, content)) return;
+    g_winStarts.clear(); g_winStarts.push_back(0);
     g_bookIdx = idx;
     g_title = g_paths[idx];
     int slash = g_title.lastIndexOf('/');
     if (slash >= 0) g_title = g_title.substring(slash + 1);
   }
-  if (idx < 0) { g_bookIdx = -1; g_winMore = false; g_winNext = 0; }
+  if (idx < 0) { g_bookIdx = -1; g_winMore = false; g_winNext = 0; g_winFileSize = 0; }
+  if (idx < 0) g_winStarts.clear();
   g_bookPath = (idx >= 0) ? g_paths[idx] : String("");
   splitChapters(content);
   content = String();
@@ -2023,7 +2008,13 @@ static void snake_arrow_cb(lv_event_t *e) {
 
 static void snake_restart_cb(lv_event_t *e) { snake_reset(); }
 
-static void snake_exit_cb(lv_event_t *e) { g_snOn = false; lv_scr_load(scr_home); }
+static void snake_exit_cb(lv_event_t *e) {
+  g_snOn = false; lv_scr_load(scr_games);
+  purge_status(scr_snake); lv_obj_del(scr_snake); scr_snake = NULL;
+  snake_cv = NULL; lbl_snScore = NULL; lbl_snMsg = NULL; lbl_snHigh = NULL;
+  free(g_snBuf); g_snBuf = NULL;
+  Serial.printf("[heap] %d\n", ESP.getFreeHeap());
+}
 
 static void build_snake_screen() {
   if (scr_snake) return;
@@ -2074,6 +2065,1633 @@ static void home_snake_cb(lv_event_t *e) {
   if (scr_snake) { snake_reset(); lv_scr_load(scr_snake); }
 }
 
+
+
+/* ---------- games menu (游戏) ---------- */
+static void home_games_cb(lv_event_t *e) { lv_scr_load(scr_games); }
+static void games_back_cb(lv_event_t *e) { lv_scr_load(scr_home); }
+
+static lv_obj_t *game_menu_tile(lv_obj_t *p, int x, int y, int w, int h, const char *title, uint32_t accent, lv_event_cb_t cb) {
+  lv_obj_t *b = lv_btn_create(p);
+  lv_obj_set_pos(b, x, y);
+  lv_obj_set_size(b, w, h);
+  lv_obj_set_style_bg_color(b, lv_color_hex(0x26313E), 0);
+  lv_obj_set_style_radius(b, 10, 0);
+  lv_obj_set_style_border_color(b, lv_color_hex(0x3C4C5C), 0);
+  lv_obj_set_style_border_width(b, 2, 0);
+  lv_obj_set_style_shadow_width(b, 0, 0);
+  lv_obj_set_style_pad_all(b, 0, 0);
+  lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, NULL);
+  lv_obj_t *bar = lv_obj_create(b);
+  lv_obj_set_size(bar, 5, h - 12);
+  lv_obj_set_pos(bar, 6, 6);
+  lv_obj_set_style_radius(bar, 2, 0);
+  lv_obj_set_style_bg_color(bar, lv_color_hex(accent), 0);
+  lv_obj_set_style_border_width(bar, 0, 0);
+  lv_obj_set_style_pad_all(bar, 0, 0);
+  lv_obj_clear_flag(bar, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_clear_flag(bar, LV_OBJ_FLAG_SCROLLABLE);
+  mk_label(b, title, &font_multi16, 0xFFFFFF, 18, (h - 16) / 2);
+  return b;
+}
+
+static void build_games() {
+  scr_games = lv_obj_create(NULL);
+  lv_obj_set_style_bg_color(scr_games, lv_color_hex(0x1C2430), 0);
+  add_statusbar(scr_games);
+  mk_fmt_btn(scr_games, 2, 22, 56, 26, 0x2F9BFF, "返回", games_back_cb);
+  mk_label(scr_games, "游戏", &font_ui22, 0xFFFFFF, 78, 24);
+
+  int tx = 4, ty = 56, tw = 110, th = 46;
+  game_menu_tile(scr_games, tx, ty, tw, th, "贪吃蛇", 0x60FF80, home_snake_cb);
+  game_menu_tile(scr_games, tx + tw + 8, ty, tw, th, "五子棋", 0xFFD040, home_gomoku_cb);
+  game_menu_tile(scr_games, tx, ty + 52, tw, th, "扫雷", 0xFF6060, home_mines_cb);
+  game_menu_tile(scr_games, tx + tw + 8, ty + 52, tw, th, "2048", 0x4CC9F0, home_2048_cb);
+  game_menu_tile(scr_games, tx, ty + 104, tw, th, "俄罗斯方块", 0xB388FF, home_tetris_cb);
+  game_menu_tile(scr_games, tx + tw + 8, ty + 104, tw, th, "打砖块", 0xFF8C42, home_breakout_cb);
+  game_menu_tile(scr_games, tx, ty + 156, tw, th, "推箱子", 0x4CD964, home_sokoban_cb);
+  game_menu_tile(scr_games, tx + tw + 8, ty + 156, tw, th, "井字棋", 0x4CC9F0, home_ttt_cb);
+  game_menu_tile(scr_games, tx, ty + 208, tw, th, "记忆翻牌", 0x4CD964, home_mm_cb);
+  game_menu_tile(scr_games, tx + tw + 8, ty + 208, tw, th, "华容道", 0xFF8C42, home_kl_cb);
+}
+
+/* ---------- gomoku (五子棋) ---------- */
+#define GOMOKU_N 11
+#define GOMOKU_PX (GOMOKU_N * 10)
+static lv_obj_t *scr_gm = NULL;
+static lv_obj_t *gm_cv = NULL;
+static uint16_t *g_gmBuf = NULL;
+static lv_obj_t *lbl_gmStatus = NULL;
+static lv_obj_t *lbl_gmMode = NULL;
+static int8_t g_gmB[GOMOKU_N * GOMOKU_N];
+static int8_t g_gmTurn = 1;
+static bool g_gmOver = false;
+static int g_gmMode = 0;
+static int g_gmLast = -1;
+static lv_timer_t *g_gmAiTimer = NULL;
+
+static void gm_pixel(int x, int y, uint16_t c) {
+  if (x < 0 || x >= GOMOKU_PX || y < 0 || y >= GOMOKU_PX) return;
+  g_gmBuf[y * GOMOKU_PX + x] = c;
+}
+
+static void gm_disc(int cx, int cy, int r, uint16_t c) {
+  for (int dy = -r; dy <= r; dy++)
+    for (int dx = -r; dx <= r; dx++)
+      if (dx * dx + dy * dy <= r * r) gm_pixel(cx + dx, cy + dy, c);
+}
+
+static void gm_draw() {
+  if (!gm_cv || !g_gmBuf) return;
+  uint16_t bg = lv_color_hex(0xD9B36C).full;
+  uint16_t ln = lv_color_hex(0x5A3A12).full;
+  for (int i = 0; i < GOMOKU_PX * GOMOKU_PX; i++) g_gmBuf[i] = bg;
+  for (int i = 0; i < GOMOKU_N; i++) {
+    int p = 5 + i * 10;
+    for (int k = 5; k <= 105; k++) { gm_pixel(k, p, ln); gm_pixel(p, k, ln); }
+  }
+  gm_disc(35, 35, 1, ln); gm_disc(75, 35, 1, ln);
+  gm_disc(35, 75, 1, ln); gm_disc(75, 75, 1, ln); gm_disc(55, 55, 1, ln);
+  for (int i = 0; i < GOMOKU_N * GOMOKU_N; i++) {
+    if (!g_gmB[i]) continue;
+    int cx = 5 + (i % GOMOKU_N) * 10, cy = 5 + (i / GOMOKU_N) * 10;
+    if (g_gmB[i] == 1) gm_disc(cx, cy, 4, lv_color_hex(0x141414).full);
+    else gm_disc(cx, cy, 4, lv_color_hex(0xF5F5F5).full);
+  }
+  if (g_gmLast >= 0 && g_gmB[g_gmLast])
+    gm_disc(5 + (g_gmLast % GOMOKU_N) * 10, 5 + (g_gmLast / GOMOKU_N) * 10, 1, lv_color_hex(0xFF3030).full);
+  lv_obj_invalidate(gm_cv);
+}
+
+static bool gm_win_at(int i, int who) {
+  int x = i % GOMOKU_N, y = i / GOMOKU_N;
+  static const int dx[4] = {1, 0, 1, 1};
+  static const int dy[4] = {0, 1, 1, -1};
+  for (int d = 0; d < 4; d++) {
+    int c = 1;
+    for (int s = -1; s <= 1; s += 2)
+      for (int k = 1; k < GOMOKU_N; k++) {
+        int nx = x + dx[d] * k * s, ny = y + dy[d] * k * s;
+        if (nx < 0 || nx >= GOMOKU_N || ny < 0 || ny >= GOMOKU_N || g_gmB[ny * GOMOKU_N + nx] != who) break;
+        c++;
+      }
+    if (c >= 5) return true;
+  }
+  return false;
+}
+
+static int gm_line_score(int x, int y, int dx, int dy, int col) {
+  int cnt = 1, blocks = 0;
+  for (int s = -1; s <= 1; s += 2) {
+    for (int k = 1; k < 5; k++) {
+      int nx = x + dx * k * s, ny = y + dy * k * s;
+      if (nx < 0 || nx >= GOMOKU_N || ny < 0 || ny >= GOMOKU_N) { blocks++; break; }
+      int v = g_gmB[ny * GOMOKU_N + nx];
+      if (v == col) cnt++;
+      else { if (v != 0) blocks++; break; }
+    }
+  }
+  if (cnt >= 5) return 10000000;
+  if (blocks == 0) return cnt == 4 ? 100000 : (cnt == 3 ? 10000 : (cnt == 2 ? 800 : 10));
+  if (blocks == 1) return cnt == 4 ? 12000 : (cnt == 3 ? 1200 : (cnt == 2 ? 120 : 5));
+  return 0;
+}
+
+static int gm_ai_pick() {
+  static const int dx[4] = {1, 0, 1, 1};
+  static const int dy[4] = {0, 1, 1, -1};
+  int best = -1, bestScore = -1;
+  for (int i = 0; i < GOMOKU_N * GOMOKU_N; i++) {
+    if (g_gmB[i]) continue;
+    int x = i % GOMOKU_N, y = i / GOMOKU_N;
+    bool near = false;
+    for (int yy = y - 2; yy <= y + 2 && !near; yy++)
+      for (int xx = x - 2; xx <= x + 2; xx++)
+        if (xx >= 0 && xx < GOMOKU_N && yy >= 0 && yy < GOMOKU_N && g_gmB[yy * GOMOKU_N + xx]) { near = true; break; }
+    if (!near) continue;
+    int a = 0, d = 0;
+    for (int k = 0; k < 4; k++) {
+      a += gm_line_score(x, y, dx[k], dy[k], 2);
+      d += gm_line_score(x, y, dx[k], dy[k], 1);
+    }
+    int sc = a + d * 11 / 10;
+    if (sc > bestScore) { bestScore = sc; best = i; }
+  }
+  if (best < 0) best = (GOMOKU_N * GOMOKU_N) / 2;
+  return best;
+}
+
+static void gm_do_move(int i) {
+  g_gmB[i] = g_gmTurn;
+  g_gmLast = i;
+  if (gm_win_at(i, g_gmTurn)) {
+    g_gmOver = true;
+    if (lbl_gmStatus) lv_label_set_text(lbl_gmStatus, g_gmTurn == 1 ? "黑棋胜！" : "白棋胜！");
+    return;
+  }
+  int empties = 0;
+  for (int k = 0; k < GOMOKU_N * GOMOKU_N; k++) if (!g_gmB[k]) empties++;
+  if (empties == 0) {
+    g_gmOver = true;
+    if (lbl_gmStatus) lv_label_set_text(lbl_gmStatus, "平局");
+    return;
+  }
+  g_gmTurn = 3 - g_gmTurn;
+  if (lbl_gmStatus) lv_label_set_text(lbl_gmStatus, g_gmTurn == 1 ? "黑棋回合" : "白棋回合");
+}
+
+static void gm_ai_timer_cb(lv_timer_t *t) {
+  g_gmAiTimer = NULL;
+  if (g_gmMode != 1 || g_gmOver || g_gmTurn != 2) return;
+  if (lv_scr_act() != scr_gm) return;
+  int a = gm_ai_pick();
+  if (a >= 0 && !g_gmB[a]) gm_do_move(a);
+  gm_draw();
+}
+
+static void gm_user_click(int i) {
+  if (g_gmOver || i < 0 || i >= GOMOKU_N * GOMOKU_N || g_gmB[i]) return;
+  if (g_gmMode == 1 && g_gmTurn != 1) return;
+  gm_do_move(i);
+  if (!g_gmOver && g_gmMode == 1 && g_gmTurn == 2) {
+    if (g_gmAiTimer) { lv_timer_del(g_gmAiTimer); g_gmAiTimer = NULL; }
+    g_gmAiTimer = lv_timer_create(gm_ai_timer_cb, 500, NULL);
+    lv_timer_set_repeat_count(g_gmAiTimer, 1);
+  }
+  gm_draw();
+}
+
+static void gm_reset() {
+  if (g_gmAiTimer) { lv_timer_del(g_gmAiTimer); g_gmAiTimer = NULL; }
+  memset(g_gmB, 0, sizeof(g_gmB));
+  g_gmTurn = 1; g_gmOver = false; g_gmLast = -1;
+  if (lbl_gmStatus) lv_label_set_text(lbl_gmStatus, "黑棋回合");
+  if (lbl_gmMode) lv_label_set_text(lbl_gmMode, g_gmMode == 1 ? "模式:人机" : "模式:双人");
+  gm_draw();
+}
+
+static void gm_click_cb(lv_event_t *e) {
+  lv_indev_t *indev = lv_indev_get_act();
+  if (!indev) return;
+  lv_point_t pt;
+  lv_indev_get_point(indev, &pt);
+  int col = (pt.x - 10) / 20, row = (pt.y - 52) / 20;
+  if (col < 0 || col >= GOMOKU_N || row < 0 || row >= GOMOKU_N) return;
+  gm_user_click(row * GOMOKU_N + col);
+}
+
+static void gm_restart_cb(lv_event_t *e) { gm_reset(); }
+static void gm_mode_cb(lv_event_t *e) { g_gmMode = 1 - g_gmMode; gm_reset(); }
+static void gm_exit_cb(lv_event_t *e) {
+  if (g_gmAiTimer) { lv_timer_del(g_gmAiTimer); g_gmAiTimer = NULL; }
+  lv_scr_load(scr_games);
+  purge_status(scr_gm); lv_obj_del(scr_gm); scr_gm = NULL;
+  gm_cv = NULL; lbl_gmStatus = NULL; lbl_gmMode = NULL;
+  free(g_gmBuf); g_gmBuf = NULL;
+  Serial.printf("[heap] %d\n", ESP.getFreeHeap());
+}
+
+static void build_gm_screen() {
+  if (scr_gm) return;
+  g_gmBuf = (uint16_t *)malloc(GOMOKU_PX * GOMOKU_PX * 2);
+  if (!g_gmBuf) { Serial.println("gm malloc FAIL"); return; }
+  scr_gm = lv_obj_create(NULL);
+  lv_obj_set_style_bg_color(scr_gm, lv_color_hex(0x1C2430), 0);
+  add_statusbar(scr_gm);
+  mk_fmt_btn(scr_gm, 2, 22, 56, 26, 0x2F9BFF, "返回", gm_exit_cb);
+  mk_label(scr_gm, "五子棋", &font_ui22, 0xFFFFFF, 74, 24);
+  mk_fmt_btn(scr_gm, 180, 22, 56, 26, 0x26313E, "重开", gm_restart_cb);
+
+  gm_cv = lv_canvas_create(scr_gm);
+  lv_canvas_set_buffer(gm_cv, g_gmBuf, GOMOKU_PX, GOMOKU_PX, LV_IMG_CF_TRUE_COLOR);
+  lv_obj_set_pos(gm_cv, 65, 107);   /* zoom pivot=center: 65+55=120, 107+55=162 -> 显示区 10..230 x 52..272 */
+  lv_img_set_zoom(gm_cv, 512);
+  lv_obj_t *ov = lv_obj_create(scr_gm);
+  lv_obj_set_pos(ov, 10, 52);
+  lv_obj_set_size(ov, 220, 220);
+  lv_obj_set_style_bg_opa(ov, LV_OPA_TRANSP, 0);
+  lv_obj_set_style_border_width(ov, 0, 0);
+  lv_obj_set_style_pad_all(ov, 0, 0);
+  lv_obj_clear_flag(ov, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_add_flag(ov, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_add_event_cb(ov, gm_click_cb, LV_EVENT_CLICKED, NULL);
+
+  lv_obj_t *bm = mk_fmt_btn(scr_gm, 2, 286, 110, 28, 0x26313E, "模式:双人", gm_mode_cb);
+  lbl_gmMode = lv_obj_get_child(bm, 0);
+  lbl_gmStatus = mk_label(scr_gm, "黑棋回合", &font_multi16, 0xFFD040, 118, 288);
+}
+
+static void home_gomoku_cb(lv_event_t *e) {
+  if (!scr_gm) build_gm_screen();
+  if (scr_gm) { gm_reset(); lv_scr_load(scr_gm); }
+}
+
+/* ---------- minesweeper (扫雷) ---------- */
+#define MS_N 9
+#define MS_MINES 10
+#define MS_PX (MS_N * 10)
+static lv_obj_t *scr_ms = NULL;
+static lv_obj_t *ms_cv = NULL;
+static uint16_t *g_msBuf = NULL;
+static lv_obj_t *lbl_msStatus = NULL;
+static lv_obj_t *lbl_msLeft = NULL;
+static lv_obj_t *lbl_msFlag = NULL;
+static uint8_t g_msMine[MS_N * MS_N];
+static uint8_t g_msOpen[MS_N * MS_N];
+static uint8_t g_msFlag[MS_N * MS_N];
+static uint8_t g_msCnt[MS_N * MS_N];
+static bool g_msOver = false;
+static bool g_msInit = false;
+static bool g_msFlagMode = false;
+static int g_msFlags = 0;
+static int g_msBoom = -1;
+
+static const uint16_t MS_NUMCOL[9] = {0xFFFFFF, 0x6FA8FF, 0x60E060, 0xFF6060, 0xCF80FF, 0xFFC040, 0x40E0E0, 0xFFFFFF, 0xB0B0B0};
+static const uint8_t MS_DIG[10][5] = {
+  {0,0,0,0,0}, {2,2,2,2,2}, {7,1,7,4,7}, {7,1,7,1,7}, {5,5,7,1,1},
+  {7,4,7,1,7}, {7,4,7,5,7}, {7,1,1,1,1}, {7,5,7,5,7}, {7,5,7,1,7}
+};
+
+static void ms_pixel(int x, int y, uint16_t c) {
+  if (x < 0 || x >= MS_PX || y < 0 || y >= MS_PX) return;
+  g_msBuf[y * MS_PX + x] = c;
+}
+static void ms_fill(int x0, int y0, int w, int h, uint16_t c) {
+  for (int y = y0; y < y0 + h; y++) for (int x = x0; x < x0 + w; x++) ms_pixel(x, y, c);
+}
+static void ms_disc(int cx, int cy, int r, uint16_t c) {
+  for (int dy = -r; dy <= r; dy++) for (int dx = -r; dx <= r; dx++)
+    if (dx * dx + dy * dy <= r * r) ms_pixel(cx + dx, cy + dy, c);
+}
+
+static void ms_draw() {
+  if (!ms_cv || !g_msBuf) return;
+  uint16_t opn = lv_color_hex(0x1E2B3A).full;
+  uint16_t hid = lv_color_hex(0x46688C).full;
+  uint16_t hi = lv_color_hex(0x7DA3C8).full;
+  for (int i = 0; i < MS_PX * MS_PX; i++) g_msBuf[i] = opn;
+  for (int r = 0; r < MS_N; r++) for (int c = 0; c < MS_N; c++) {
+    int i = r * MS_N + c, x0 = c * 10, y0 = r * 10;
+    if (!g_msOpen[i]) {
+      ms_fill(x0 + 1, y0 + 1, 9, 9, hid);
+      ms_fill(x0 + 1, y0 + 1, 9, 1, hi);
+      ms_fill(x0 + 1, y0 + 1, 1, 9, hi);
+      if (g_msFlag[i]) {
+        ms_fill(x0 + 3, y0 + 2, 1, 6, 0xE0E0E0);
+        ms_pixel(x0 + 4, y0 + 2, 0xFF5050); ms_pixel(x0 + 5, y0 + 2, 0xFF5050); ms_pixel(x0 + 6, y0 + 2, 0xFF5050);
+        ms_pixel(x0 + 4, y0 + 3, 0xFF5050); ms_pixel(x0 + 5, y0 + 3, 0xFF5050);
+        ms_pixel(x0 + 4, y0 + 4, 0xFF5050);
+      }
+    } else if (g_msMine[i]) {
+      if (i == g_msBoom) ms_fill(x0 + 1, y0 + 1, 9, 9, 0xA03030);
+      ms_disc(x0 + 5, y0 + 5, 3, 0x101010);
+      ms_pixel(x0 + 5, y0 + 5, 0xB0B0B0);
+    } else if (g_msCnt[i]) {
+      const uint8_t *dg = MS_DIG[g_msCnt[i]];
+      uint16_t col = lv_color_hex(MS_NUMCOL[g_msCnt[i]]).full;
+      for (int yy = 0; yy < 5; yy++)
+        for (int xx = 0; xx < 3; xx++)
+          if ((dg[yy] >> (2 - xx)) & 1) ms_pixel(x0 + 4 + xx, y0 + 2 + yy, col);
+    }
+  }
+  lv_obj_invalidate(ms_cv);
+}
+
+static int ms_neighbors(int i, int *out) {
+  int x = i % MS_N, y = i / MS_N, n = 0;
+  for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) {
+    if (!dx && !dy) continue;
+    int nx = x + dx, ny = y + dy;
+    if (nx < 0 || nx >= MS_N || ny < 0 || ny >= MS_N) continue;
+    out[n++] = ny * MS_N + nx;
+  }
+  return n;
+}
+
+static void ms_place_mines(int safe) {
+  memset(g_msMine, 0, sizeof(g_msMine));
+  int nb[8]; int nn = ms_neighbors(safe, nb);
+  int placed = 0;
+  while (placed < MS_MINES) {
+    int i = random(MS_N * MS_N);
+    if (i == safe || g_msMine[i]) continue;
+    bool bad = false;
+    for (int k = 0; k < nn; k++) if (nb[k] == i) { bad = true; break; }
+    if (bad) continue;
+    g_msMine[i] = 1; placed++;
+  }
+  for (int i = 0; i < MS_N * MS_N; i++) {
+    int n = ms_neighbors(i, nb), cnt = 0;
+    for (int k = 0; k < n; k++) if (g_msMine[nb[k]]) cnt++;
+    g_msCnt[i] = cnt;
+  }
+  g_msInit = true;
+  g_msBoom = -1;
+}
+
+static void ms_update() {
+  if (lbl_msLeft) { char b[32]; snprintf(b, sizeof(b), "剩雷 %d", MS_MINES - g_msFlags); lv_label_set_text(lbl_msLeft, b); }
+  if (lbl_msFlag) lv_label_set_text(lbl_msFlag, g_msFlagMode ? "标记:开" : "标记:关");
+}
+
+static void ms_reveal(int i) {
+  if (g_msOver || g_msOpen[i] || g_msFlag[i]) return;
+  if (!g_msInit) ms_place_mines(i);
+  if (g_msMine[i]) {
+    g_msOver = true; g_msBoom = i;
+    for (int k = 0; k < MS_N * MS_N; k++) if (g_msMine[k]) g_msOpen[k] = 1;
+    if (lbl_msStatus) lv_label_set_text(lbl_msStatus, "踩雷了！点重开再来");
+    ms_draw(); ms_update();
+    return;
+  }
+  static int q[MS_N * MS_N];
+  int tail = 0;
+  g_msOpen[i] = 1; q[tail++] = i;
+  for (int h = 0; h < tail; h++) {
+    int c = q[h];
+    if (g_msCnt[c] != 0) continue;
+    int nb[8]; int n = ms_neighbors(c, nb);
+    for (int k = 0; k < n; k++) if (!g_msOpen[nb[k]] && !g_msFlag[nb[k]] && !g_msMine[nb[k]]) { g_msOpen[nb[k]] = 1; q[tail++] = nb[k]; }
+  }
+  int opened = 0;
+  for (int k = 0; k < MS_N * MS_N; k++) if (g_msOpen[k]) opened++;
+  if (opened == MS_N * MS_N - MS_MINES) {
+    g_msOver = true;
+    if (lbl_msStatus) lv_label_set_text(lbl_msStatus, "扫雷成功！");
+  }
+  ms_draw(); ms_update();
+}
+
+static void ms_flag_toggle(int i) {
+  if (g_msOver || g_msOpen[i]) return;
+  g_msFlag[i] = !g_msFlag[i];
+  g_msFlags += g_msFlag[i] ? 1 : -1;
+  ms_draw(); ms_update();
+}
+
+static void ms_click_cb(lv_event_t *e) {
+  lv_indev_t *indev = lv_indev_get_act();
+  if (!indev) return;
+  lv_point_t pt; lv_indev_get_point(indev, &pt);
+  int col = (pt.x - 30) / 20, row = (pt.y - 52) / 20;
+  if (col < 0 || col >= MS_N || row < 0 || row >= MS_N) return;
+  int i = row * MS_N + col;
+  if (g_msFlagMode) ms_flag_toggle(i);
+  else ms_reveal(i);
+}
+
+static void ms_reset() {
+  memset(g_msMine, 0, sizeof(g_msMine));
+  memset(g_msOpen, 0, sizeof(g_msOpen));
+  memset(g_msFlag, 0, sizeof(g_msFlag));
+  memset(g_msCnt, 0, sizeof(g_msCnt));
+  g_msOver = false; g_msInit = false; g_msFlags = 0; g_msBoom = -1;
+  if (lbl_msStatus) lv_label_set_text(lbl_msStatus, "点格子开始");
+  ms_update(); ms_draw();
+}
+static void ms_restart_cb(lv_event_t *e) { ms_reset(); }
+static void ms_flagmode_cb(lv_event_t *e) { g_msFlagMode = !g_msFlagMode; ms_update(); }
+static void ms_exit_cb(lv_event_t *e) {
+  lv_scr_load(scr_games);
+  purge_status(scr_ms); lv_obj_del(scr_ms); scr_ms = NULL;
+  ms_cv = NULL; lbl_msStatus = NULL; lbl_msLeft = NULL; lbl_msFlag = NULL;
+  free(g_msBuf); g_msBuf = NULL;
+  Serial.printf("[heap] %d\n", ESP.getFreeHeap());
+}
+
+static void build_ms_screen() {
+  if (scr_ms) return;
+  g_msBuf = (uint16_t *)malloc(MS_PX * MS_PX * 2);
+  if (!g_msBuf) { Serial.println("ms malloc FAIL"); return; }
+  scr_ms = lv_obj_create(NULL);
+  lv_obj_set_style_bg_color(scr_ms, lv_color_hex(0x1C2430), 0);
+  add_statusbar(scr_ms);
+  mk_fmt_btn(scr_ms, 2, 22, 56, 26, 0x2F9BFF, "返回", ms_exit_cb);
+  mk_label(scr_ms, "扫雷", &font_ui22, 0xFFFFFF, 78, 24);
+  mk_fmt_btn(scr_ms, 180, 22, 56, 26, 0x26313E, "重开", ms_restart_cb);
+  ms_cv = lv_canvas_create(scr_ms);
+  lv_canvas_set_buffer(ms_cv, g_msBuf, MS_PX, MS_PX, LV_IMG_CF_TRUE_COLOR);
+  lv_obj_set_pos(ms_cv, 75, 97);   /* zoom pivot=center: 75+45=120, 97+45=142 -> 显示区 30..210 x 52..232 */
+  lv_img_set_zoom(ms_cv, 512);
+  lv_obj_t *ov = lv_obj_create(scr_ms);
+  lv_obj_set_pos(ov, 30, 52);
+  lv_obj_set_size(ov, 180, 180);
+  lv_obj_set_style_bg_opa(ov, LV_OPA_TRANSP, 0);
+  lv_obj_set_style_border_width(ov, 0, 0);
+  lv_obj_set_style_pad_all(ov, 0, 0);
+  lv_obj_clear_flag(ov, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_add_flag(ov, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_add_event_cb(ov, ms_click_cb, LV_EVENT_CLICKED, NULL);
+  lv_obj_t *bf = mk_fmt_btn(scr_ms, 2, 240, 84, 28, 0x26313E, "标记:关", ms_flagmode_cb);
+  lbl_msFlag = lv_obj_get_child(bf, 0);
+  lbl_msLeft = mk_label(scr_ms, "剩雷 10", &font_multi16, 0xFFD040, 100, 244);
+  lbl_msStatus = mk_label(scr_ms, "点格子开始", &font_multi16, 0x9FB0C0, 4, 276);
+}
+
+static void home_mines_cb(lv_event_t *e) {
+  if (!scr_ms) build_ms_screen();
+  if (scr_ms) { ms_reset(); lv_scr_load(scr_ms); }
+}
+
+
+static lv_obj_t *mk_sym_btn(lv_obj_t *p, int x, int y, int w, int h, uint32_t bg, const char *sym, lv_event_cb_t cb) {
+  lv_obj_t *b = lv_btn_create(p);
+  lv_obj_set_pos(b, x, y); lv_obj_set_size(b, w, h);
+  lv_obj_set_style_bg_color(b, lv_color_hex(bg), 0);
+  lv_obj_set_style_radius(b, 10, 0);
+  lv_obj_set_style_border_width(b, 0, 0);
+  lv_obj_set_style_shadow_width(b, 0, 0);
+  lv_obj_set_style_pad_all(b, 0, 0);
+  lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, NULL);
+  lv_obj_t *l = lv_label_create(b);
+  lv_label_set_text(l, sym);
+  lv_obj_center(l);
+  return b;
+}
+
+/* ---------- 2048 ---------- */
+static lv_obj_t *scr_g2 = NULL;
+static lv_obj_t *g2_cv = NULL;
+static uint16_t *g_g2Buf = NULL;
+static lv_obj_t *lbl_g2Score = NULL;
+static lv_obj_t *lbl_g2Msg = NULL;
+static uint16_t g_g2B[16];
+static int g_g2Score = 0;
+static bool g_g2Over = false;
+
+static const uint32_t G2_COL[13] = {0x3A3D4A, 0xEEE4DA, 0xEDE0C8, 0xF2B179, 0xF59563, 0xF67C5F, 0xF65E3B, 0xEDCF72, 0xEDCC61, 0xEDC850, 0xEDC53F, 0xEDC22E, 0x4A4030};
+
+static int g2_log2(int v) { int i = 0; while (v > 1) { v >>= 1; i++; } return i; }
+
+static void g2_fill(int x0, int y0, int w, int h, uint16_t c) {
+  for (int y = y0; y < y0 + h; y++) for (int x = x0; x < x0 + w; x++)
+    if (x >= 0 && x < 112 && y >= 0 && y < 112) g_g2Buf[y * 112 + x] = c;
+}
+
+static void g2_bignum(int x0, int y0, int val, uint16_t col) {
+  char s[8]; snprintf(s, sizeof(s), "%d", val);
+  int n = strlen(s);
+  int w = n * 6 + (n - 1);
+  int x = x0 + (28 - w) / 2, y = y0 + (28 - 10) / 2;
+  for (int i = 0; i < n; i++) {
+    int d = s[i] - '0';
+    for (int yy = 0; yy < 5; yy++) for (int xx = 0; xx < 3; xx++)
+      if ((MS_DIG[d][yy] >> (2 - xx)) & 1) g2_fill(x + i * 7 + xx * 2, y + yy * 2, 2, 2, col);
+  }
+}
+
+static void g2_draw() {
+  if (!g2_cv || !g_g2Buf) return;
+  uint16_t bg = lv_color_hex(0x2A2F3E).full;
+  for (int i = 0; i < 112 * 112; i++) g_g2Buf[i] = bg;
+  for (int i = 0; i < 16; i++) {
+    int r = i / 4, c = i % 4;
+    int x0 = c * 28 + 1, y0 = r * 28 + 1;
+    int idx = g2_log2(g_g2B[i]); if (idx > 12) idx = 12;
+    uint16_t tc = g_g2B[i] ? lv_color_hex(G2_COL[idx]).full : lv_color_hex(0x3A3D4A).full;
+    g2_fill(x0, y0, 26, 26, tc);
+    if (g_g2B[i]) g2_bignum(x0, y0, g_g2B[i], lv_color_hex(idx <= 2 ? 0x776E65 : 0xFFFFFF).full);
+  }
+  lv_obj_invalidate(g2_cv);
+}
+
+static void g2_spawn() {
+  int e[16], n = 0;
+  for (int i = 0; i < 16; i++) if (!g_g2B[i]) e[n++] = i;
+  if (!n) return;
+  g_g2B[e[random(n)]] = (random(10) == 0) ? 4 : 2;
+}
+
+static bool g2_canmove() {
+  for (int i = 0; i < 16; i++) if (!g_g2B[i]) return true;
+  for (int r = 0; r < 4; r++) for (int c = 0; c < 4; c++) {
+    if (c < 3 && g_g2B[r * 4 + c] == g_g2B[r * 4 + c + 1]) return true;
+    if (r < 3 && g_g2B[r * 4 + c] == g_g2B[r * 4 + c + 4]) return true;
+  }
+  return false;
+}
+
+static void g2_score_sync() {
+  if (lbl_g2Score) { char b[32]; snprintf(b, sizeof(b), "分数 %d", g_g2Score); lv_label_set_text(lbl_g2Score, b); }
+}
+
+static bool g2_move(int dir) {   /* 0 left 1 right 2 up 3 down */
+  bool moved = false; int gained = 0;
+  for (int line = 0; line < 4; line++) {
+    int idx[4];
+    for (int k = 0; k < 4; k++) {
+      int r, c;
+      if (dir == 0) { r = line; c = k; }
+      else if (dir == 1) { r = line; c = 3 - k; }
+      else if (dir == 2) { r = k; c = line; }
+      else { r = 3 - k; c = line; }
+      idx[k] = r * 4 + c;
+    }
+    int vals[4], n = 0;
+    for (int k = 0; k < 4; k++) if (g_g2B[idx[k]]) vals[n++] = g_g2B[idx[k]];
+    int out[4] = {0, 0, 0, 0}; int oi = 0;
+    for (int i = 0; i < n; i++) {
+      if (i + 1 < n && vals[i] == vals[i + 1]) { int v = vals[i] * 2; out[oi++] = v; gained += v; i++; }
+      else out[oi++] = vals[i];
+    }
+    for (int k = 0; k < 4; k++) { if (g_g2B[idx[k]] != out[k]) moved = true; g_g2B[idx[k]] = out[k]; }
+  }
+  if (moved) {
+    g_g2Score += gained;
+    g2_spawn();
+    if (!g2_canmove()) {
+      g_g2Over = true;
+      if (lbl_g2Msg) { lv_label_set_text(lbl_g2Msg, "游戏结束！"); lv_obj_clear_flag(lbl_g2Msg, LV_OBJ_FLAG_HIDDEN); }
+    }
+    g2_score_sync();
+    g2_draw();
+  }
+  return moved;
+}
+
+static void g2_reset() {
+  memset(g_g2B, 0, sizeof(g_g2B));
+  g_g2Score = 0; g_g2Over = false;
+  if (lbl_g2Msg) lv_obj_add_flag(lbl_g2Msg, LV_OBJ_FLAG_HIDDEN);
+  g2_spawn(); g2_spawn();
+  g2_score_sync();
+  g2_draw();
+}
+
+static void g2_dir(int d) { if (!g_g2Over) g2_move(d); }
+static void g2_up_cb(lv_event_t *e) { g2_dir(2); }
+static void g2_down_cb(lv_event_t *e) { g2_dir(3); }
+static void g2_left_cb(lv_event_t *e) { g2_dir(0); }
+static void g2_right_cb(lv_event_t *e) { g2_dir(1); }
+static void g2_restart_cb(lv_event_t *e) { g2_reset(); }
+static void g2_exit_cb(lv_event_t *e) {
+  lv_scr_load(scr_games);
+  purge_status(scr_g2); lv_obj_del(scr_g2); scr_g2 = NULL;
+  g2_cv = NULL; lbl_g2Score = NULL; lbl_g2Msg = NULL;
+  free(g_g2Buf); g_g2Buf = NULL;
+  Serial.printf("[heap] %d\n", ESP.getFreeHeap());
+}
+
+static void build_g2_screen() {
+  if (scr_g2) return;
+  g_g2Buf = (uint16_t *)malloc(112 * 112 * 2);
+  if (!g_g2Buf) { Serial.println("g2 malloc FAIL"); return; }
+  scr_g2 = lv_obj_create(NULL);
+  lv_obj_set_style_bg_color(scr_g2, lv_color_hex(0x1C2430), 0);
+  add_statusbar(scr_g2);
+  mk_fmt_btn(scr_g2, 2, 22, 56, 26, 0x2F9BFF, "返回", g2_exit_cb);
+  mk_label(scr_g2, "2048", &font_ui22, 0xFFFFFF, 64, 24);
+  lbl_g2Score = mk_label(scr_g2, "分数 0", &font_multi16, 0x9FB0C0, 122, 26);
+  mk_fmt_btn(scr_g2, 180, 22, 56, 26, 0x26313E, "重开", g2_restart_cb);
+
+  g2_cv = lv_canvas_create(scr_g2);
+  lv_canvas_set_buffer(g2_cv, g_g2Buf, 112, 112, LV_IMG_CF_TRUE_COLOR);
+  lv_obj_set_pos(g2_cv, 64, 106);   /* pivot (56,56) -> center (120,162) -> x8..232 y50..274 */
+  lv_img_set_zoom(g2_cv, 512);
+
+  static const char *syms[4] = {LV_SYMBOL_UP, LV_SYMBOL_LEFT, LV_SYMBOL_DOWN, LV_SYMBOL_RIGHT};
+  lv_event_cb_t cbs[4] = {g2_up_cb, g2_left_cb, g2_down_cb, g2_right_cb};
+  for (int k = 0; k < 4; k++) mk_sym_btn(scr_g2, 19 + k * 52, 279, 46, 27, 0x26313E, syms[k], cbs[k]);
+
+  lbl_g2Msg = mk_label(scr_g2, "", &font_multi16, 0xFFD040, 20, 140);
+  lv_obj_set_width(lbl_g2Msg, 200);
+  lv_obj_set_style_text_align(lbl_g2Msg, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_add_flag(lbl_g2Msg, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void home_2048_cb(lv_event_t *e) {
+  if (!scr_g2) build_g2_screen();
+  if (scr_g2) { g2_reset(); lv_scr_load(scr_g2); }
+}
+
+/* ---------- tetris (俄罗斯方块) ---------- */
+#define TT_W 10
+#define TT_H 20
+#define TT_PXW 50
+#define TT_PXH 100
+static lv_obj_t *scr_tt = NULL;
+static lv_obj_t *tt_cv = NULL;
+static uint16_t *g_ttBuf = NULL;
+static lv_obj_t *lbl_ttScore = NULL;
+static lv_obj_t *lbl_ttLines = NULL;
+static lv_obj_t *lbl_ttMsg = NULL;
+static lv_timer_t *g_ttTimer = NULL;
+static uint8_t g_ttB[TT_W * TT_H];
+static int g_ttType = 0, g_ttRot = 0, g_ttX = 3, g_ttY = 0;
+static int g_ttScore = 0, g_ttLines = 0;
+static bool g_ttOver = false;
+
+static const uint32_t TT_COL[8] = {0x101820, 0x39C5E0, 0xF0C03C, 0xB05CF0, 0x52D273, 0xF05050, 0x4A7BF0, 0xF28C28};
+static const uint8_t TT_BASE[7][16] = {
+  {0,0,0,0, 1,1,1,1, 0,0,0,0, 0,0,0,0},
+  {0,0,0,0, 0,1,1,0, 0,1,1,0, 0,0,0,0},
+  {0,0,0,0, 0,1,0,0, 1,1,1,0, 0,0,0,0},
+  {0,0,0,0, 0,1,1,0, 1,1,0,0, 0,0,0,0},
+  {0,0,0,0, 1,1,0,0, 0,1,1,0, 0,0,0,0},
+  {0,0,0,0, 1,0,0,0, 1,1,1,0, 0,0,0,0},
+  {0,0,0,0, 0,0,1,0, 1,1,1,0, 0,0,0,0},
+};
+
+static bool tt_bit(int type, int rot, int r, int c) {
+  for (int k = 0; k < rot; k++) { int nr = c, nc = 3 - r; r = nr; c = nc; }
+  return TT_BASE[type][r * 4 + c] != 0;
+}
+
+static bool tt_can(int type, int rot, int px, int py) {
+  for (int r = 0; r < 4; r++) for (int c = 0; c < 4; c++) if (tt_bit(type, rot, r, c)) {
+    int x = px + c, y = py + r;
+    if (x < 0 || x >= TT_W || y >= TT_H) return false;
+    if (y >= 0 && g_ttB[y * TT_W + x]) return false;
+  }
+  return true;
+}
+
+static void tt_fillpx(int x0, int y0, int w, int h, uint16_t c) {
+  for (int y = y0; y < y0 + h; y++) for (int x = x0; x < x0 + w; x++)
+    if (x >= 0 && x < TT_PXW && y >= 0 && y < TT_PXH) g_ttBuf[y * TT_PXW + x] = c;
+}
+
+static void tt_block(int bx, int by, uint16_t c) {
+  tt_fillpx(bx * 5 + 1, by * 5 + 1, 4, 4, c);
+}
+
+static void tt_draw() {
+  if (!tt_cv || !g_ttBuf) return;
+  uint16_t bg = lv_color_hex(0x101820).full;
+  for (int i = 0; i < TT_PXW * TT_PXH; i++) g_ttBuf[i] = bg;
+  for (int y = 0; y < TT_H; y++) for (int x = 0; x < TT_W; x++) {
+    uint8_t v = g_ttB[y * TT_W + x];
+    if (v) tt_block(x, y, lv_color_hex(TT_COL[v]).full);
+  }
+  if (!g_ttOver) {
+    uint16_t c2 = lv_color_hex(TT_COL[g_ttType + 1]).full;
+    for (int r = 0; r < 4; r++) for (int c = 0; c < 4; c++) if (tt_bit(g_ttType, g_ttRot, r, c)) {
+      int bx = g_ttX + c, by = g_ttY + r;
+      if (by >= 0 && bx >= 0 && bx < TT_W && by < TT_H) tt_block(bx, by, c2);
+    }
+  }
+  lv_obj_invalidate(tt_cv);
+}
+
+static void tt_update() {
+  if (lbl_ttScore) { char b[32]; snprintf(b, sizeof(b), "分数 %d", g_ttScore); lv_label_set_text(lbl_ttScore, b); }
+  if (lbl_ttLines) { char b[32]; snprintf(b, sizeof(b), "行数 %d", g_ttLines); lv_label_set_text(lbl_ttLines, b); }
+}
+
+static void tt_spawn() {
+  g_ttType = random(7); g_ttRot = 0; g_ttX = 3; g_ttY = 0;
+  if (!tt_can(g_ttType, g_ttRot, g_ttX, g_ttY)) {
+    g_ttOver = true;
+    if (lbl_ttMsg) { lv_label_set_text(lbl_ttMsg, "游戏结束！"); lv_obj_clear_flag(lbl_ttMsg, LV_OBJ_FLAG_HIDDEN); }
+  }
+}
+
+static void tt_lock() {
+  int type = g_ttType, rot = g_ttRot, px = g_ttX, py = g_ttY;
+  for (int r = 0; r < 4; r++) for (int c = 0; c < 4; c++) if (tt_bit(type, rot, r, c)) {
+    int x = px + c, y = py + r;
+    if (y >= 0 && y < TT_H && x >= 0 && x < TT_W) g_ttB[y * TT_W + x] = type + 1;
+  }
+  int cleared = 0;
+  for (int y = TT_H - 1; y >= 0; y--) {
+    bool full = true;
+    for (int x = 0; x < TT_W; x++) if (!g_ttB[y * TT_W + x]) { full = false; break; }
+    if (full) {
+      for (int yy = y; yy > 0; yy--) memcpy(&g_ttB[yy * TT_W], &g_ttB[(yy - 1) * TT_W], TT_W);
+      memset(&g_ttB[0], 0, TT_W);
+      cleared++;
+      y++;
+    }
+  }
+  if (cleared) { g_ttScore += cleared * cleared * 100; g_ttLines += cleared; }
+  tt_spawn();
+  tt_update();
+}
+
+static void tt_step() {
+  if (g_ttOver) return;
+  if (tt_can(g_ttType, g_ttRot, g_ttX, g_ttY + 1)) g_ttY++;
+  else tt_lock();
+  tt_draw();
+}
+
+static void tt_move(int dx) {
+  if (!g_ttOver && tt_can(g_ttType, g_ttRot, g_ttX + dx, g_ttY)) { g_ttX += dx; tt_draw(); }
+}
+
+static void tt_rotate() {
+  if (g_ttOver) return;
+  int nr = (g_ttRot + 1) % 4;
+  if (tt_can(g_ttType, nr, g_ttX, g_ttY)) { g_ttRot = nr; tt_draw(); }
+}
+
+static void tt_hard() {
+  if (g_ttOver) return;
+  while (tt_can(g_ttType, g_ttRot, g_ttX, g_ttY + 1)) g_ttY++;
+  tt_lock();
+  tt_draw();
+}
+
+static void tt_tick_cb(lv_timer_t *t) {
+  if (lv_scr_act() != scr_tt || g_ttOver) return;
+  tt_step();
+}
+
+static void tt_reset() {
+  memset(g_ttB, 0, sizeof(g_ttB));
+  g_ttScore = 0; g_ttLines = 0; g_ttOver = false;
+  if (lbl_ttMsg) lv_obj_add_flag(lbl_ttMsg, LV_OBJ_FLAG_HIDDEN);
+  tt_spawn(); tt_update(); tt_draw();
+}
+
+static void tt_left_cb(lv_event_t *e) { tt_move(-1); }
+static void tt_right_cb(lv_event_t *e) { tt_move(1); }
+static void tt_rot_cb(lv_event_t *e) { tt_rotate(); }
+static void tt_down_cb(lv_event_t *e) { tt_step(); }
+static void tt_hard_cb(lv_event_t *e) { tt_hard(); }
+static void tt_restart_cb(lv_event_t *e) { tt_reset(); }
+static void tt_exit_cb(lv_event_t *e) {
+  if (g_ttTimer) { lv_timer_del(g_ttTimer); g_ttTimer = NULL; }
+  lv_scr_load(scr_games);
+  purge_status(scr_tt); lv_obj_del(scr_tt); scr_tt = NULL;
+  tt_cv = NULL; lbl_ttScore = NULL; lbl_ttLines = NULL; lbl_ttMsg = NULL;
+  free(g_ttBuf); g_ttBuf = NULL;
+  Serial.printf("[heap] %d\n", ESP.getFreeHeap());
+}
+
+static void build_tt_screen() {
+  if (scr_tt) return;
+  g_ttBuf = (uint16_t *)malloc(TT_PXW * TT_PXH * 2);
+  if (!g_ttBuf) { Serial.println("tt malloc FAIL"); return; }
+  scr_tt = lv_obj_create(NULL);
+  lv_obj_set_style_bg_color(scr_tt, lv_color_hex(0x1C2430), 0);
+  add_statusbar(scr_tt);
+  mk_fmt_btn(scr_tt, 2, 22, 56, 26, 0x2F9BFF, "返回", tt_exit_cb);
+  mk_label(scr_tt, "俄罗斯方块", &font_ui22, 0xFFFFFF, 60, 24);
+  mk_fmt_btn(scr_tt, 180, 22, 56, 26, 0x26313E, "重开", tt_restart_cb);
+
+  tt_cv = lv_canvas_create(scr_tt);
+  lv_canvas_set_buffer(tt_cv, g_ttBuf, TT_PXW, TT_PXH, LV_IMG_CF_TRUE_COLOR);
+  lv_obj_set_pos(tt_cv, 95, 100);   /* pivot (25,50) -> center (120,150) -> x70..170 y50..250 */
+  lv_img_set_zoom(tt_cv, 512);
+
+  lbl_ttScore = mk_label(scr_tt, "分数 0", &font_multi16, 0x9FB0C0, 174, 60);
+  lbl_ttLines = mk_label(scr_tt, "行数 0", &font_multi16, 0x9FB0C0, 174, 84);
+
+  mk_sym_btn(scr_tt, 6, 254, 70, 28, 0x26313E, LV_SYMBOL_LEFT, tt_left_cb);
+  mk_fmt_btn(scr_tt, 85, 254, 70, 28, 0x26313E, "旋转", tt_rot_cb);
+  mk_sym_btn(scr_tt, 164, 254, 70, 28, 0x26313E, LV_SYMBOL_RIGHT, tt_right_cb);
+  mk_sym_btn(scr_tt, 6, 286, 70, 28, 0x26313E, LV_SYMBOL_DOWN, tt_down_cb);
+  mk_fmt_btn(scr_tt, 85, 286, 70, 28, 0x26313E, "落底", tt_hard_cb);
+  mk_fmt_btn(scr_tt, 164, 286, 70, 28, 0x26313E, "重开", tt_restart_cb);
+
+  lbl_ttMsg = mk_label(scr_tt, "", &font_multi16, 0xFFD040, 70, 130);
+  lv_obj_set_width(lbl_ttMsg, 100);
+  lv_obj_set_style_text_align(lbl_ttMsg, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_add_flag(lbl_ttMsg, LV_OBJ_FLAG_HIDDEN);
+
+  g_ttTimer = lv_timer_create(tt_tick_cb, 700, NULL);
+}
+
+static void home_tetris_cb(lv_event_t *e) {
+  if (!scr_tt) build_tt_screen();
+  if (scr_tt) { tt_reset(); lv_scr_load(scr_tt); }
+}
+
+
+/* ---------- breakout (打砖块) ---------- */
+#define BK_W 120
+#define BK_H 100
+static lv_obj_t *scr_bk = NULL;
+static bool inBreakoutScreen() { return scr_bk && lv_scr_act() == scr_bk; }
+static lv_obj_t *bk_cv = NULL;
+static uint16_t *g_bkBuf = NULL;
+static lv_obj_t *lbl_bkScore = NULL;
+static lv_obj_t *lbl_bkLives = NULL;
+static lv_obj_t *lbl_bkMsg = NULL;
+static lv_timer_t *g_bkTimer = NULL;
+static uint8_t g_bkBrick[32];
+static int g_bkScore = 0, g_bkLives = 3;
+static float g_bkBx = 60.0f, g_bkBy = 80.0f, g_bkDx = 1.4f, g_bkDy = -1.6f;
+static int g_bkPad = 48;
+static bool g_bkOver = false;
+
+static void bk_fill(int x0, int y0, int w, int h, uint16_t c) {
+  for (int y = y0; y < y0 + h; y++) for (int x = x0; x < x0 + w; x++)
+    if (x >= 0 && x < BK_W && y >= 0 && y < BK_H) g_bkBuf[y * BK_W + x] = c;
+}
+
+static void bk_draw() {
+  if (!bk_cv || !g_bkBuf) return;
+  uint16_t bg = lv_color_hex(0x101820).full;
+  for (int i = 0; i < BK_W * BK_H; i++) g_bkBuf[i] = bg;
+  static const uint32_t bc[4] = {0xFF6B6B, 0xFFB84D, 0xFFE066, 0x7CE38B};
+  for (int r = 0; r < 4; r++) for (int c = 0; c < 8; c++)
+    if (g_bkBrick[r * 8 + c]) bk_fill(4 + c * 14, 6 + r * 6, 13, 5, lv_color_hex(bc[r]).full);
+  bk_fill(g_bkPad, 94, 24, 3, lv_color_hex(0xE0E0E0).full);
+  bk_fill((int)g_bkBx - 1, (int)g_bkBy - 1, 3, 3, lv_color_hex(0xFFFFFF).full);
+  lv_obj_invalidate(bk_cv);
+}
+
+static void bk_update() {
+  if (lbl_bkScore) { char b[32]; snprintf(b, sizeof(b), "分数 %d", g_bkScore); lv_label_set_text(lbl_bkScore, b); }
+  if (lbl_bkLives) { char b[32]; snprintf(b, sizeof(b), "球 %d", g_bkLives); lv_label_set_text(lbl_bkLives, b); }
+}
+
+static void bk_reset_ball() {
+  g_bkBx = 60.0f; g_bkBy = 80.0f;
+  g_bkDx = random(2) ? 1.4f : -1.4f;
+  g_bkDy = -1.6f;
+}
+
+static void bk_reset() {
+  for (int i = 0; i < 32; i++) g_bkBrick[i] = 1;
+  g_bkScore = 0; g_bkLives = 3; g_bkOver = false; g_bkPad = 48;
+  if (lbl_bkMsg) lv_obj_add_flag(lbl_bkMsg, LV_OBJ_FLAG_HIDDEN);
+  bk_reset_ball();
+  bk_update(); bk_draw();
+}
+
+static void bk_tick_cb(lv_timer_t *t) {
+  if (lv_scr_act() != scr_bk || g_bkOver) return;
+  float ox = g_bkBx, oy = g_bkBy;
+  g_bkBx += g_bkDx; g_bkBy += g_bkDy;
+  if (g_bkBx < 1) { g_bkBx = 1; g_bkDx = -g_bkDx; }
+  if (g_bkBx > BK_W - 2) { g_bkBx = BK_W - 2; g_bkDx = -g_bkDx; }
+  if (g_bkBy < 1) { g_bkBy = 1; g_bkDy = -g_bkDy; }
+  if (g_bkDy > 0 && g_bkBy >= 93 && g_bkBy <= 97 && g_bkBx >= g_bkPad - 1 && g_bkBx <= g_bkPad + 25) {
+    g_bkBy = 93;
+    g_bkDy = -g_bkDy;
+    float off = (g_bkBx - (g_bkPad + 12.0f)) / 12.0f;
+    g_bkDx += off * 0.8f;
+    if (g_bkDx > 2.6f) g_bkDx = 2.6f;
+    if (g_bkDx < -2.6f) g_bkDx = -2.6f;
+  }
+  if (g_bkBy > BK_H - 1) {
+    g_bkLives--;
+    if (g_bkLives <= 0) {
+      g_bkOver = true;
+      if (lbl_bkMsg) { lv_label_set_text(lbl_bkMsg, "游戏结束！"); lv_obj_clear_flag(lbl_bkMsg, LV_OBJ_FLAG_HIDDEN); }
+    } else bk_reset_ball();
+    bk_update();
+    if (g_bkOver) { bk_draw(); return; }
+  }
+  int c = (int)((g_bkBx - 4) / 14);
+  int r = (int)((g_bkBy - 6) / 6);
+  if (c >= 0 && c < 8 && r >= 0 && r < 4 && g_bkBrick[r * 8 + c]) {
+    g_bkBrick[r * 8 + c] = 0;
+    g_bkScore += 10;
+    g_bkBx = ox; g_bkBy = oy;
+    g_bkDy = -g_bkDy;
+    int left = 0;
+    for (int i = 0; i < 32; i++) left += g_bkBrick[i];
+    if (!left) {
+      g_bkOver = true;
+      if (lbl_bkMsg) { lv_label_set_text(lbl_bkMsg, "通关！点重开再来"); lv_obj_clear_flag(lbl_bkMsg, LV_OBJ_FLAG_HIDDEN); }
+    }
+    bk_update();
+  }
+  bk_draw();
+}
+
+static void bk_touch_cb(lv_event_t *e) {
+  lv_indev_t *indev = lv_indev_get_act();
+  if (!indev) return;
+  lv_point_t pt; lv_indev_get_point(indev, &pt);
+  int x = pt.x / 2;
+  g_bkPad = x - 12;
+  if (g_bkPad < 0) g_bkPad = 0;
+  if (g_bkPad > BK_W - 24) g_bkPad = BK_W - 24;
+  bk_draw();
+}
+
+static void bk_restart_cb(lv_event_t *e) { bk_reset(); }
+static void bk_exit_cb(lv_event_t *e) {
+  if (g_bkTimer) { lv_timer_del(g_bkTimer); g_bkTimer = NULL; }
+  lv_scr_load(scr_games);
+  purge_status(scr_bk); lv_obj_del(scr_bk); scr_bk = NULL;
+  bk_cv = NULL; lbl_bkScore = NULL; lbl_bkLives = NULL; lbl_bkMsg = NULL;
+  free(g_bkBuf); g_bkBuf = NULL;
+  Serial.printf("[heap] %d\n", ESP.getFreeHeap());
+}
+
+static void build_bk_screen() {
+  if (scr_bk) return;
+  g_bkBuf = (uint16_t *)malloc(BK_W * BK_H * 2);
+  if (!g_bkBuf) { Serial.println("bk malloc FAIL"); return; }
+  scr_bk = lv_obj_create(NULL);
+  lv_obj_set_style_bg_color(scr_bk, lv_color_hex(0x1C2430), 0);
+  add_statusbar(scr_bk);
+  mk_fmt_btn(scr_bk, 2, 22, 56, 26, 0x2F9BFF, "返回", bk_exit_cb);
+  mk_label(scr_bk, "打砖块", &font_ui22, 0xFFFFFF, 74, 24);
+  mk_fmt_btn(scr_bk, 180, 22, 56, 26, 0x26313E, "重开", bk_restart_cb);
+
+  bk_cv = lv_canvas_create(scr_bk);
+  lv_canvas_set_buffer(bk_cv, g_bkBuf, BK_W, BK_H, LV_IMG_CF_TRUE_COLOR);
+  lv_obj_set_pos(bk_cv, 60, 100);   /* pivot (60,50) -> center (120,150) -> x0..240 y50..250 */
+  lv_img_set_zoom(bk_cv, 512);
+
+  lv_obj_t *ov = lv_obj_create(scr_bk);
+  lv_obj_set_pos(ov, 0, 50);
+  lv_obj_set_size(ov, 240, 200);
+  lv_obj_set_style_bg_opa(ov, LV_OPA_TRANSP, 0);
+  lv_obj_set_style_border_width(ov, 0, 0);
+  lv_obj_set_style_pad_all(ov, 0, 0);
+  lv_obj_clear_flag(ov, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_add_flag(ov, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_add_event_cb(ov, bk_touch_cb, LV_EVENT_PRESSED, NULL);
+  lv_obj_add_event_cb(ov, bk_touch_cb, LV_EVENT_PRESSING, NULL);
+
+  lbl_bkScore = mk_label(scr_bk, "分数 0", &font_multi16, 0x9FB0C0, 4, 258);
+  lbl_bkLives = mk_label(scr_bk, "球 3", &font_multi16, 0x9FB0C0, 110, 258);
+  mk_label(scr_bk, "点屏幕左右移动挡板", &font_multi16, 0x5A6B7A, 4, 282);
+
+  lbl_bkMsg = mk_label(scr_bk, "", &font_multi16, 0xFFD040, 20, 140);
+  lv_obj_set_width(lbl_bkMsg, 200);
+  lv_obj_set_style_text_align(lbl_bkMsg, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_add_flag(lbl_bkMsg, LV_OBJ_FLAG_HIDDEN);
+
+  g_bkTimer = lv_timer_create(bk_tick_cb, 20, NULL);
+}
+
+static void home_breakout_cb(lv_event_t *e) {
+  if (!scr_bk) build_bk_screen();
+  if (scr_bk) { bk_reset(); lv_scr_load(scr_bk); }
+}
+
+/* ---------- sokoban (推箱子) ---------- */
+#define SK_W 9
+#define SK_H 8
+#define SK_PX (SK_W * 12)
+#define SK_PY (SK_H * 12)
+static lv_obj_t *scr_sk = NULL;
+static lv_obj_t *sk_cv = NULL;
+static uint16_t *g_skBuf = NULL;
+static lv_obj_t *lbl_skInfo = NULL;
+static lv_obj_t *lbl_skMsg = NULL;
+static uint8_t g_skWall[SK_W * SK_H];
+static uint8_t g_skGoal[SK_W * SK_H];
+static uint8_t g_skBox[SK_W * SK_H];
+static int g_skPX = 0, g_skPY = 0;
+static int g_skLev = 0, g_skMoves = 0;
+static bool g_skWon = false;
+
+static const char *g_skLevels[] = {
+  "#########\n#       #\n#   .   #\n#   $   #\n#   @   #\n#       #\n#       #\n#########\n",
+  "#########\n#       #\n#  ..   #\n#  $$   #\n#  @    #\n#       #\n#       #\n#########\n",
+  "#########\n#       #\n#  #    #\n#  $ .  #\n#  @    #\n#       #\n#       #\n#########\n",
+  "#########\n#   #   #\n#   $   #\n# . $ . #\n#   @   #\n#   #   #\n#       #\n#########\n",
+  "#########\n#  . .  #\n#  $$   #\n#   #   #\n#   @   #\n#       #\n#       #\n#########\n",
+  "#########\n#  . .  #\n#  $ $  #\n#   #   #\n#  $ $  #\n#   @   #\n#  . .  #\n#########\n",
+  "#########\n#       #\n#  #.#  #\n#  $ $  #\n#   @   #\n#  #.#  #\n#       #\n#########\n",
+};
+#define SK_NLEV ((int)(sizeof(g_skLevels) / sizeof(g_skLevels[0])))
+
+static void sk_px(int x, int y, uint16_t c) {
+  if (x < 0 || x >= SK_PX || y < 0 || y >= SK_PY) return;
+  g_skBuf[y * SK_PX + x] = c;
+}
+static void sk_fill(int x0, int y0, int w, int h, uint16_t c) {
+  for (int y = y0; y < y0 + h; y++) for (int x = x0; x < x0 + w; x++) sk_px(x, y, c);
+}
+static void sk_disc(int cx, int cy, int r, uint16_t c) {
+  for (int dy = -r; dy <= r; dy++) for (int dx = -r; dx <= r; dx++)
+    if (dx * dx + dy * dy <= r * r) sk_px(cx + dx, cy + dy, c);
+}
+
+static void sk_draw() {
+  if (!sk_cv || !g_skBuf) return;
+  for (int i = 0; i < SK_PX * SK_PY; i++) g_skBuf[i] = lv_color_hex(0x101820).full;
+  for (int y = 0; y < SK_H; y++) for (int x = 0; x < SK_W; x++) {
+    int i = y * SK_W + x, x0 = x * 12, y0 = y * 12;
+    if (g_skWall[i]) {
+      sk_fill(x0, y0, 12, 12, lv_color_hex(0x7A664C).full);
+      sk_fill(x0, y0, 12, 1, lv_color_hex(0x9E8A6E).full);
+    } else {
+      sk_fill(x0, y0, 12, 12, lv_color_hex(0x28323F).full);
+      if (g_skGoal[i]) sk_disc(x0 + 6, y0 + 6, 2, lv_color_hex(0xFFD040).full);
+      if (g_skBox[i]) {
+        sk_fill(x0 + 2, y0 + 2, 8, 8, lv_color_hex(g_skGoal[i] ? 0x50C060 : 0xE0A040).full);
+        sk_fill(x0 + 3, y0 + 3, 6, 6, lv_color_hex(g_skGoal[i] ? 0x7CE0A0 : 0xF0C060).full);
+      }
+      if (x == g_skPX && y == g_skPY) sk_disc(x0 + 6, y0 + 6, 4, lv_color_hex(0x4CC9F0).full);
+    }
+  }
+  lv_obj_invalidate(sk_cv);
+}
+
+static void sk_update() {
+  if (lbl_skInfo) { char b[64]; snprintf(b, sizeof(b), "第 %d 关  步数 %d", g_skLev + 1, g_skMoves); lv_label_set_text(lbl_skInfo, b); }
+}
+
+static void sk_load(int lev) {
+  if (lev < 0) lev = 0;
+  if (lev >= SK_NLEV) lev = SK_NLEV - 1;
+  g_skLev = lev; g_skMoves = 0; g_skWon = false;
+  memset(g_skWall, 0, sizeof(g_skWall));
+  memset(g_skGoal, 0, sizeof(g_skGoal));
+  memset(g_skBox, 0, sizeof(g_skBox));
+  const char *L = g_skLevels[lev];
+  for (int y = 0; y < SK_H; y++) for (int x = 0; x < SK_W; x++) {
+    char ch = L[y * (SK_W + 1) + x];
+    int i = y * SK_W + x;
+    g_skWall[i] = (ch == '#');
+    g_skGoal[i] = (ch == '.' || ch == '*' || ch == '+');
+    g_skBox[i] = (ch == '$' || ch == '*');
+    if (ch == '@' || ch == '+') { g_skPX = x; g_skPY = y; }
+  }
+  if (lbl_skMsg) lv_obj_add_flag(lbl_skMsg, LV_OBJ_FLAG_HIDDEN);
+  sk_update(); sk_draw();
+}
+
+static void sk_check() {
+  bool win = true;
+  for (int i = 0; i < SK_W * SK_H; i++) if (g_skBox[i] && !g_skGoal[i]) { win = false; break; }
+  if (win) {
+    g_skWon = true;
+    if (lbl_skMsg) {
+      lv_label_set_text(lbl_skMsg, g_skLev + 1 < SK_NLEV ? "过关！按方向键下一关" : "全部通关！");
+      lv_obj_clear_flag(lbl_skMsg, LV_OBJ_FLAG_HIDDEN);
+    }
+  }
+}
+
+static void sk_try(int dx, int dy) {
+  if (g_skWon) {
+    if (g_skLev + 1 < SK_NLEV) sk_load(g_skLev + 1);
+    return;
+  }
+  int nx = g_skPX + dx, ny = g_skPY + dy;
+  if (nx < 0 || nx >= SK_W || ny < 0 || ny >= SK_H) return;
+  int ni = ny * SK_W + nx;
+  if (g_skWall[ni]) return;
+  if (g_skBox[ni]) {
+    int bx = nx + dx, by = ny + dy;
+    if (bx < 0 || bx >= SK_W || by < 0 || by >= SK_H) return;
+    int bi = by * SK_W + bx;
+    if (g_skWall[bi] || g_skBox[bi]) return;
+    g_skBox[ni] = 0; g_skBox[bi] = 1;
+  }
+  g_skPX = nx; g_skPY = ny; g_skMoves++;
+  sk_check(); sk_update(); sk_draw();
+}
+
+static void sk_up_cb(lv_event_t *e) { sk_try(0, -1); }
+static void sk_down_cb(lv_event_t *e) { sk_try(0, 1); }
+static void sk_left_cb(lv_event_t *e) { sk_try(-1, 0); }
+static void sk_right_cb(lv_event_t *e) { sk_try(1, 0); }
+static void sk_restart_cb(lv_event_t *e) { sk_load(g_skLev); }
+static void sk_exit_cb(lv_event_t *e) {
+  lv_scr_load(scr_games);
+  purge_status(scr_sk); lv_obj_del(scr_sk); scr_sk = NULL;
+  sk_cv = NULL; lbl_skInfo = NULL; lbl_skMsg = NULL;
+  free(g_skBuf); g_skBuf = NULL;
+  Serial.printf("[heap] %d\n", ESP.getFreeHeap());
+}
+
+static int g_skSwX = -1, g_skSwY = 0;
+static void sk_swipe_cb(lv_event_t *e) {
+  lv_indev_t *indev = lv_indev_get_act();
+  if (!indev) return;
+  lv_point_t pt; lv_indev_get_point(indev, &pt);
+  lv_event_code_t c = lv_event_get_code(e);
+  if (c == LV_EVENT_PRESSED) { g_skSwX = pt.x; g_skSwY = pt.y; return; }
+  if (g_skSwX < 0) return;
+  int dx = pt.x - g_skSwX, dy = pt.y - g_skSwY;
+  g_skSwX = -1;
+  if (abs(dx) < 18 && abs(dy) < 18) return;
+  if (abs(dx) > abs(dy)) sk_try(dx > 0 ? 1 : -1, 0);
+  else sk_try(0, dy > 0 ? 1 : -1);
+}
+
+static void build_sk_screen() {
+  if (scr_sk) return;
+  g_skBuf = (uint16_t *)malloc(SK_PX * SK_PY * 2);
+  if (!g_skBuf) { Serial.println("sk malloc FAIL"); return; }
+  scr_sk = lv_obj_create(NULL);
+  lv_obj_set_style_bg_color(scr_sk, lv_color_hex(0x1C2430), 0);
+  add_statusbar(scr_sk);
+  mk_fmt_btn(scr_sk, 2, 22, 56, 26, 0x2F9BFF, "返回", sk_exit_cb);
+  mk_label(scr_sk, "推箱子", &font_ui22, 0xFFFFFF, 74, 24);
+  mk_fmt_btn(scr_sk, 180, 22, 56, 26, 0x26313E, "重开", sk_restart_cb);
+
+  sk_cv = lv_canvas_create(scr_sk);
+  lv_canvas_set_buffer(sk_cv, g_skBuf, SK_PX, SK_PY, LV_IMG_CF_TRUE_COLOR);
+  lv_obj_set_pos(sk_cv, 66, 92);   /* zoom 480: center = pos + pivot(54,48) = (120,140); display 19..221 x 50..230 */
+  lv_img_set_zoom(sk_cv, 480);
+
+  {
+    lv_obj_t *ov = lv_obj_create(scr_sk);
+    lv_obj_set_pos(ov, 19, 50);
+    lv_obj_set_size(ov, 202, 180);
+    lv_obj_set_style_bg_opa(ov, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(ov, 0, 0);
+    lv_obj_set_style_pad_all(ov, 0, 0);
+    lv_obj_clear_flag(ov, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(ov, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(ov, sk_swipe_cb, LV_EVENT_PRESSED, NULL);
+    lv_obj_add_event_cb(ov, sk_swipe_cb, LV_EVENT_RELEASED, NULL);
+    lv_obj_add_event_cb(ov, sk_swipe_cb, LV_EVENT_PRESS_LOST, NULL);
+  }
+
+  lbl_skInfo = mk_label(scr_sk, "", &font_multi16, 0x9FB0C0, 6, 232);
+
+  mk_sym_btn(scr_sk, 70, 254, 100, 28, 0x26313E, LV_SYMBOL_UP, sk_up_cb);
+  mk_sym_btn(scr_sk, 2, 284, 70, 28, 0x26313E, LV_SYMBOL_LEFT, sk_left_cb);
+  mk_sym_btn(scr_sk, 85, 284, 70, 28, 0x26313E, LV_SYMBOL_DOWN, sk_down_cb);
+  mk_sym_btn(scr_sk, 168, 284, 70, 28, 0x26313E, LV_SYMBOL_RIGHT, sk_right_cb);
+
+  lbl_skMsg = mk_label(scr_sk, "", &font_multi16, 0xFFD040, 20, 120);
+  lv_obj_set_width(lbl_skMsg, 200);
+  lv_obj_set_style_text_align(lbl_skMsg, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_add_flag(lbl_skMsg, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void home_sokoban_cb(lv_event_t *e) {
+  if (!scr_sk) build_sk_screen();
+  if (scr_sk) { sk_load(g_skLev); lv_scr_load(scr_sk); }
+}
+
+
+/* ---------- tic-tac-toe (井字棋) ---------- */
+static lv_obj_t *scr_ttt = NULL;
+static lv_obj_t *tttBtn[9];
+static lv_obj_t *tttLbl[9];
+static lv_obj_t *lbl_tttStatus = NULL;
+static lv_obj_t *lbl_tttMode = NULL;
+static int8_t g_tttB[9];
+static int g_tttTurn = 1;
+static int g_tttMode = 0;   /* 0=双人 1=人机 */
+static bool g_tttOver = false;
+static lv_timer_t *g_tttTimer = NULL;
+
+static int ttt_winner() {
+  static const int L[8][3] = {{0,1,2},{3,4,5},{6,7,8},{0,3,6},{1,4,7},{2,5,8},{0,4,8},{2,4,6}};
+  for (int k = 0; k < 8; k++) {
+    int a = L[k][0], b = L[k][1], c = L[k][2];
+    if (g_tttB[a] && g_tttB[a] == g_tttB[b] && g_tttB[a] == g_tttB[c]) return g_tttB[a];
+  }
+  return 0;
+}
+
+static void ttt_sync() {
+  for (int i = 0; i < 9; i++) {
+    const char *s = g_tttB[i] == 1 ? "X" : (g_tttB[i] == 2 ? "O" : "");
+    lv_label_set_text(tttLbl[i], s);
+    lv_obj_set_style_text_color(tttLbl[i], lv_color_hex(g_tttB[i] == 1 ? 0x4CC9F0 : 0xFFD040), 0);
+  }
+}
+
+static void ttt_status() {
+  if (!lbl_tttStatus) return;
+  int w = ttt_winner();
+  if (w) { lv_label_set_text(lbl_tttStatus, w == 1 ? "X 胜！" : "O 胜！"); return; }
+  bool full = true;
+  for (int i = 0; i < 9; i++) if (!g_tttB[i]) full = false;
+  if (full) { lv_label_set_text(lbl_tttStatus, "平局"); return; }
+  lv_label_set_text(lbl_tttStatus, g_tttTurn == 1 ? "X 回合" : "O 回合");
+}
+
+static int ttt_ai_pick() {
+  for (int pl = 2; pl >= 1; pl--) {
+    for (int i = 0; i < 9; i++) if (!g_tttB[i]) {
+      g_tttB[i] = pl;
+      int w = ttt_winner();
+      g_tttB[i] = 0;
+      if (w) return i;
+    }
+  }
+  if (!g_tttB[4]) return 4;
+  int cand[9], n = 0;
+  for (int i = 0; i < 9; i++) if (!g_tttB[i]) cand[n++] = i;
+  if (n) return cand[random(n)];
+  return -1;
+}
+
+static void ttt_place(int i) {
+  g_tttB[i] = g_tttTurn;
+  if (ttt_winner()) g_tttOver = true;
+  else {
+    bool full = true;
+    for (int k = 0; k < 9; k++) if (!g_tttB[k]) full = false;
+    if (full) g_tttOver = true;
+    else g_tttTurn = 3 - g_tttTurn;
+  }
+  ttt_sync(); ttt_status();
+}
+
+static void ttt_ai_timer_cb(lv_timer_t *t) {
+  g_tttTimer = NULL;
+  if (g_tttOver || g_tttMode != 1 || g_tttTurn != 2) return;
+  if (lv_scr_act() != scr_ttt) return;
+  int i = ttt_ai_pick();
+  if (i >= 0 && !g_tttB[i]) ttt_place(i);
+}
+
+static void ttt_click_cb(lv_event_t *e) {
+  if (g_tttOver) return;
+  int i = (int)(intptr_t)lv_event_get_user_data(e);
+  if (g_tttB[i]) return;
+  if (g_tttMode == 1 && g_tttTurn != 1) return;
+  ttt_place(i);
+  if (!g_tttOver && g_tttMode == 1 && g_tttTurn == 2) {
+    if (g_tttTimer) { lv_timer_del(g_tttTimer); g_tttTimer = NULL; }
+    g_tttTimer = lv_timer_create(ttt_ai_timer_cb, 400, NULL);
+    lv_timer_set_repeat_count(g_tttTimer, 1);
+  }
+}
+
+static void ttt_reset() {
+  if (g_tttTimer) { lv_timer_del(g_tttTimer); g_tttTimer = NULL; }
+  memset(g_tttB, 0, sizeof(g_tttB));
+  g_tttTurn = 1; g_tttOver = false;
+  if (lbl_tttMode) lv_label_set_text(lbl_tttMode, g_tttMode == 1 ? "模式:人机" : "模式:双人");
+  ttt_sync(); ttt_status();
+}
+
+static void ttt_mode_cb(lv_event_t *e) { g_tttMode = 1 - g_tttMode; ttt_reset(); }
+static void ttt_restart_cb(lv_event_t *e) { ttt_reset(); }
+static void ttt_exit_cb(lv_event_t *e) {
+  if (g_tttTimer) { lv_timer_del(g_tttTimer); g_tttTimer = NULL; }
+  lv_scr_load(scr_games);
+  purge_status(scr_ttt); lv_obj_del(scr_ttt); scr_ttt = NULL;
+  lbl_tttStatus = NULL; lbl_tttMode = NULL;
+  for (int i = 0; i < 9; i++) { tttBtn[i] = NULL; tttLbl[i] = NULL; }
+  Serial.printf("[heap] %d\n", ESP.getFreeHeap());
+}
+
+static void build_ttt_screen() {
+  if (scr_ttt) return;
+  scr_ttt = lv_obj_create(NULL);
+  lv_obj_set_style_bg_color(scr_ttt, lv_color_hex(0x1C2430), 0);
+  add_statusbar(scr_ttt);
+  mk_fmt_btn(scr_ttt, 2, 22, 56, 26, 0x2F9BFF, "返回", ttt_exit_cb);
+  mk_label(scr_ttt, "井字棋", &font_ui22, 0xFFFFFF, 74, 24);
+  mk_fmt_btn(scr_ttt, 180, 22, 56, 26, 0x26313E, "重开", ttt_restart_cb);
+
+  for (int i = 0; i < 9; i++) {
+    lv_obj_t *b = lv_btn_create(scr_ttt);
+    lv_obj_set_pos(b, 24 + (i % 3) * 66, 52 + (i / 3) * 66);
+    lv_obj_set_size(b, 60, 60);
+    lv_obj_set_style_bg_color(b, lv_color_hex(0x26313E), 0);
+    lv_obj_set_style_radius(b, 8, 0);
+    lv_obj_set_style_border_color(b, lv_color_hex(0x3C4C5C), 0);
+    lv_obj_set_style_border_width(b, 2, 0);
+    lv_obj_set_style_shadow_width(b, 0, 0);
+    lv_obj_set_style_pad_all(b, 0, 0);
+    lv_obj_add_event_cb(b, ttt_click_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+    tttBtn[i] = b;
+    lv_obj_t *l = lv_label_create(b);
+    lv_label_set_text(l, "");
+    lv_obj_set_style_text_font(l, &font_ui22, 0);
+    lv_obj_center(l);
+    tttLbl[i] = l;
+  }
+
+  lv_obj_t *bm = mk_fmt_btn(scr_ttt, 2, 280, 110, 28, 0x26313E, "模式:双人", ttt_mode_cb);
+  lbl_tttMode = lv_obj_get_child(bm, 0);
+  lbl_tttStatus = mk_label(scr_ttt, "X 回合", &font_multi16, 0xFFD040, 122, 286);
+}
+
+static void home_ttt_cb(lv_event_t *e) {
+  if (!scr_ttt) build_ttt_screen();
+  if (scr_ttt) { ttt_reset(); lv_scr_load(scr_ttt); }
+}
+
+/* ---------- memory match (记忆翻牌) ---------- */
+static lv_obj_t *scr_mm = NULL;
+static lv_obj_t *mmBtn[16];
+static lv_obj_t *mmLbl[16];
+static lv_obj_t *lbl_mmInfo = NULL;
+static lv_obj_t *lbl_mmMsg = NULL;
+static int8_t g_mmSym[16];
+static uint8_t g_mmOpen[16];
+static uint8_t g_mmMatched[16];
+static int g_mmFlip1 = -1, g_mmFlip2 = -1, g_mmMoves = 0, g_mmFound = 0;
+static bool g_mmBusy = false;
+static lv_timer_t *g_mmTimer = NULL;
+
+static const char *MM_SYM[8] = {"猫", "狗", "鱼", "鸟", "花", "月", "山", "水"};
+
+static void mm_sync() {
+  for (int i = 0; i < 16; i++) {
+    bool face = g_mmOpen[i] || g_mmMatched[i];
+    lv_label_set_text(mmLbl[i], face ? MM_SYM[g_mmSym[i]] : "?");
+    lv_obj_set_style_text_color(mmLbl[i], lv_color_hex(face ? 0xFFFFFF : 0x5A6B7A), 0);
+  }
+  if (lbl_mmInfo) { char b[32]; snprintf(b, sizeof(b), "步数 %d", g_mmMoves); lv_label_set_text(lbl_mmInfo, b); }
+}
+
+static void mm_timer_cb(lv_timer_t *t) {
+  g_mmTimer = NULL; g_mmBusy = false;
+  if (g_mmFlip1 >= 0) g_mmOpen[g_mmFlip1] = 0;
+  if (g_mmFlip2 >= 0) g_mmOpen[g_mmFlip2] = 0;
+  g_mmFlip1 = -1; g_mmFlip2 = -1;
+  mm_sync();
+}
+
+static void mm_click_cb(lv_event_t *e) {
+  if (g_mmBusy) return;
+  int i = (int)(intptr_t)lv_event_get_user_data(e);
+  if (g_mmMatched[i] || g_mmOpen[i]) return;
+  g_mmOpen[i] = 1;
+  if (g_mmFlip1 < 0) {
+    g_mmFlip1 = i;
+  } else {
+    g_mmFlip2 = i;
+    g_mmMoves++;
+    if (g_mmSym[g_mmFlip1] == g_mmSym[i]) {
+      g_mmMatched[g_mmFlip1] = 1; g_mmMatched[i] = 1;
+      g_mmFlip1 = -1; g_mmFlip2 = -1;
+      g_mmFound++;
+      if (g_mmFound >= 8) {
+        if (lbl_mmMsg) { lv_label_set_text(lbl_mmMsg, "全部配对成功！"); lv_obj_clear_flag(lbl_mmMsg, LV_OBJ_FLAG_HIDDEN); }
+      }
+    } else {
+      g_mmBusy = true;
+      g_mmTimer = lv_timer_create(mm_timer_cb, 600, NULL);
+      lv_timer_set_repeat_count(g_mmTimer, 1);
+    }
+  }
+  mm_sync();
+}
+
+static void mm_reset() {
+  if (g_mmTimer) { lv_timer_del(g_mmTimer); g_mmTimer = NULL; }
+  g_mmBusy = false; g_mmFlip1 = -1; g_mmFlip2 = -1; g_mmMoves = 0; g_mmFound = 0;
+  memset(g_mmOpen, 0, sizeof(g_mmOpen));
+  memset(g_mmMatched, 0, sizeof(g_mmMatched));
+  for (int i = 0; i < 16; i++) g_mmSym[i] = i / 2;
+  for (int i = 15; i > 0; i--) {
+    int j = random(i + 1);
+    int t = g_mmSym[i]; g_mmSym[i] = g_mmSym[j]; g_mmSym[j] = t;
+  }
+  if (lbl_mmMsg) lv_obj_add_flag(lbl_mmMsg, LV_OBJ_FLAG_HIDDEN);
+  mm_sync();
+}
+
+static void mm_restart_cb(lv_event_t *e) { mm_reset(); }
+static void mm_exit_cb(lv_event_t *e) {
+  if (g_mmTimer) { lv_timer_del(g_mmTimer); g_mmTimer = NULL; }
+  lv_scr_load(scr_games);
+  purge_status(scr_mm); lv_obj_del(scr_mm); scr_mm = NULL;
+  lbl_mmInfo = NULL; lbl_mmMsg = NULL;
+  for (int i = 0; i < 16; i++) { mmBtn[i] = NULL; mmLbl[i] = NULL; }
+  Serial.printf("[heap] %d\n", ESP.getFreeHeap());
+}
+
+static void build_mm_screen() {
+  if (scr_mm) return;
+  scr_mm = lv_obj_create(NULL);
+  lv_obj_set_style_bg_color(scr_mm, lv_color_hex(0x1C2430), 0);
+  add_statusbar(scr_mm);
+  mk_fmt_btn(scr_mm, 2, 22, 56, 26, 0x2F9BFF, "返回", mm_exit_cb);
+  mk_label(scr_mm, "记忆翻牌", &font_ui22, 0xFFFFFF, 62, 24);
+  mk_fmt_btn(scr_mm, 180, 22, 56, 26, 0x26313E, "重开", mm_restart_cb);
+
+  for (int i = 0; i < 16; i++) {
+    lv_obj_t *b = lv_btn_create(scr_mm);
+    lv_obj_set_pos(b, 22 + (i % 4) * 49, 52 + (i / 4) * 49);
+    lv_obj_set_size(b, 44, 44);
+    lv_obj_set_style_bg_color(b, lv_color_hex(0x26313E), 0);
+    lv_obj_set_style_radius(b, 8, 0);
+    lv_obj_set_style_border_color(b, lv_color_hex(0x3C4C5C), 0);
+    lv_obj_set_style_border_width(b, 2, 0);
+    lv_obj_set_style_shadow_width(b, 0, 0);
+    lv_obj_set_style_pad_all(b, 0, 0);
+    lv_obj_add_event_cb(b, mm_click_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+    mmBtn[i] = b;
+    lv_obj_t *l = lv_label_create(b);
+    lv_label_set_text(l, "?");
+    lv_obj_set_style_text_font(l, &font_multi16, 0);
+    lv_obj_center(l);
+    mmLbl[i] = l;
+  }
+
+  lbl_mmInfo = mk_label(scr_mm, "步数 0", &font_multi16, 0x9FB0C0, 6, 248);
+  lbl_mmMsg = mk_label(scr_mm, "", &font_multi16, 0xFFD040, 20, 272);
+  lv_obj_set_width(lbl_mmMsg, 200);
+  lv_obj_set_style_text_align(lbl_mmMsg, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_add_flag(lbl_mmMsg, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void home_mm_cb(lv_event_t *e) {
+  if (!scr_mm) build_mm_screen();
+  if (scr_mm) { mm_reset(); lv_scr_load(scr_mm); }
+}
+
+/* ---------- klotski (华容道) ---------- */
+static lv_obj_t *scr_kl = NULL;
+static lv_obj_t *kl_cv = NULL;
+static uint16_t *g_klBuf = NULL;
+static lv_obj_t *lbl_klInfo = NULL;
+static lv_obj_t *lbl_klMsg = NULL;
+static uint8_t g_klGrid[20];
+static int g_klPX[10], g_klPY[10], g_klPW[10], g_klPH[10];
+static int g_klMoves = 0;
+static bool g_klWon = false;
+static int g_klSel = -1, g_klSx = 0, g_klSy = 0;
+
+static const uint8_t KL_INIT[10][4] = {
+  {1,0,2,2}, {1,2,2,1}, {0,0,1,2}, {3,0,1,2}, {0,2,1,2}, {3,2,1,2},
+  {1,3,1,1}, {2,3,1,1}, {0,4,1,1}, {3,4,1,1}
+};
+static const char *KL_NAME[10] = {"曹操", "关", "张", "赵", "马", "黄", "兵", "兵", "兵", "兵"};
+static const uint32_t KL_COL[10] = {0xC05050, 0xD08A30, 0x3C6E9E, 0x3C6E9E, 0x3C6E9E, 0x3C6E9E, 0x66707C, 0x66707C, 0x66707C, 0x66707C};
+
+static void kl_px(int x, int y, uint16_t c) {
+  if (x < 0 || x >= 72 || y < 0 || y >= 90) return;
+  g_klBuf[y * 72 + x] = c;
+}
+static void kl_fill(int x0, int y0, int w, int h, uint16_t c) {
+  for (int y = y0; y < y0 + h; y++) for (int x = x0; x < x0 + w; x++) kl_px(x, y, c);
+}
+
+static void kl_draw() {
+  if (!kl_cv || !g_klBuf) return;
+  for (int i = 0; i < 72 * 90; i++) g_klBuf[i] = lv_color_hex(0x101820).full;
+  for (int y = 3; y <= 4; y++) for (int x = 1; x <= 2; x++) kl_fill(x * 18 + 1, y * 18 + 1, 16, 16, lv_color_hex(0x1B3A28).full);
+  for (int id = 0; id < 10; id++) {
+    int x0 = g_klPX[id] * 18, y0 = g_klPY[id] * 18;
+    int w = g_klPW[id] * 18, h = g_klPH[id] * 18;
+    kl_fill(x0 + 1, y0 + 1, w - 2, h - 2, lv_color_hex(KL_COL[id]).full);
+    if (id == g_klSel) {
+      uint16_t yc = lv_color_hex(0xFFD040).full;
+      for (int x = x0 + 1; x < x0 + w - 1; x++) { kl_px(x, y0 + 1, yc); kl_px(x, y0 + h - 2, yc); }
+      for (int y = y0 + 1; y < y0 + h - 1; y++) { kl_px(x0 + 1, y, yc); kl_px(x0 + w - 2, y, yc); }
+    }
+    lv_draw_label_dsc_t dsc;
+    lv_draw_label_dsc_init(&dsc);
+    dsc.font = &font_multi16;
+    dsc.color = lv_color_hex(0xFFFFFF);
+    dsc.align = LV_TEXT_ALIGN_CENTER;
+    lv_canvas_draw_text(kl_cv, x0, y0 + (h - 16) / 2, w, &dsc, KL_NAME[id]);
+  }
+  lv_obj_invalidate(kl_cv);
+}
+
+static bool kl_can(int id, int dx, int dy) {
+  int nx = g_klPX[id] + dx, ny = g_klPY[id] + dy;
+  if (nx < 0 || ny < 0 || nx + g_klPW[id] > 4 || ny + g_klPH[id] > 5) return false;
+  for (int y = ny; y < ny + g_klPH[id]; y++) for (int x = nx; x < nx + g_klPW[id]; x++) {
+    int v = g_klGrid[y * 4 + x];
+    if (v != 255 && v != id) return false;
+  }
+  return true;
+}
+
+static bool kl_try(int id, int dx, int dy) {
+  if (id < 0 || g_klWon || !kl_can(id, dx, dy)) return false;
+  for (int y = g_klPY[id]; y < g_klPY[id] + g_klPH[id]; y++)
+    for (int x = g_klPX[id]; x < g_klPX[id] + g_klPW[id]; x++) g_klGrid[y * 4 + x] = 255;
+  g_klPX[id] += dx; g_klPY[id] += dy;
+  for (int y = g_klPY[id]; y < g_klPY[id] + g_klPH[id]; y++)
+    for (int x = g_klPX[id]; x < g_klPX[id] + g_klPW[id]; x++) g_klGrid[y * 4 + x] = id;
+  g_klMoves++;
+  if (lbl_klInfo) { char b[32]; snprintf(b, sizeof(b), "步数 %d", g_klMoves); lv_label_set_text(lbl_klInfo, b); }
+  if (g_klPX[0] == 1 && g_klPY[0] == 3) {
+    g_klWon = true;
+    if (lbl_klMsg) { lv_label_set_text(lbl_klMsg, "过关！"); lv_obj_clear_flag(lbl_klMsg, LV_OBJ_FLAG_HIDDEN); }
+  }
+  kl_draw();
+  return true;
+}
+
+static void kl_reset() {
+  memset(g_klGrid, 255, sizeof(g_klGrid));
+  for (int id = 0; id < 10; id++) {
+    g_klPX[id] = KL_INIT[id][0]; g_klPY[id] = KL_INIT[id][1];
+    g_klPW[id] = KL_INIT[id][2]; g_klPH[id] = KL_INIT[id][3];
+    for (int y = g_klPY[id]; y < g_klPY[id] + g_klPH[id]; y++)
+      for (int x = g_klPX[id]; x < g_klPX[id] + g_klPW[id]; x++) g_klGrid[y * 4 + x] = id;
+  }
+  g_klMoves = 0; g_klWon = false; g_klSel = -1;
+  if (lbl_klMsg) lv_obj_add_flag(lbl_klMsg, LV_OBJ_FLAG_HIDDEN);
+  if (lbl_klInfo) lv_label_set_text(lbl_klInfo, "步数 0");
+  kl_draw();
+}
+
+static void kl_tap_cb(lv_event_t *e) {
+  lv_indev_t *indev = lv_indev_get_act();
+  if (!indev) return;
+  lv_point_t pt; lv_indev_get_point(indev, &pt);
+  if (g_klWon) return;
+  int col = (pt.x - 48) / 36, row = (pt.y - 50) / 36;
+  int id = -1;
+  if (col >= 0 && col < 4 && row >= 0 && row < 5) {
+    int v = g_klGrid[row * 4 + col];
+    if (v != 255) id = v;
+  }
+  g_klSel = id;
+  kl_draw();
+}
+
+static void kl_do_dir(int d) {
+  static const int ddx[4] = {1, -1, 0, 0};
+  static const int ddy[4] = {0, 0, 1, -1};
+  if (g_klSel < 0) return;
+  kl_try(g_klSel, ddx[d], ddy[d]);
+}
+static void kl_left_cb(lv_event_t *e) { kl_do_dir(1); }
+static void kl_up_cb(lv_event_t *e) { kl_do_dir(3); }
+static void kl_down_cb(lv_event_t *e) { kl_do_dir(2); }
+static void kl_right_cb(lv_event_t *e) { kl_do_dir(0); }
+
+static void kl_restart_cb(lv_event_t *e) { kl_reset(); }
+static void kl_exit_cb(lv_event_t *e) {
+  lv_scr_load(scr_games);
+  purge_status(scr_kl); lv_obj_del(scr_kl); scr_kl = NULL;
+  kl_cv = NULL; lbl_klInfo = NULL; lbl_klMsg = NULL;
+  free(g_klBuf); g_klBuf = NULL;
+  Serial.printf("[heap] %d\n", ESP.getFreeHeap());
+}
+
+static void build_kl_screen() {
+  if (scr_kl) return;
+  g_klBuf = (uint16_t *)malloc(72 * 90 * 2);
+  if (!g_klBuf) { Serial.println("kl malloc FAIL"); return; }
+  scr_kl = lv_obj_create(NULL);
+  lv_obj_set_style_bg_color(scr_kl, lv_color_hex(0x1C2430), 0);
+  add_statusbar(scr_kl);
+  mk_fmt_btn(scr_kl, 2, 22, 56, 26, 0x2F9BFF, "返回", kl_exit_cb);
+  mk_label(scr_kl, "华容道", &font_ui22, 0xFFFFFF, 74, 24);
+  mk_fmt_btn(scr_kl, 180, 22, 56, 26, 0x26313E, "重开", kl_restart_cb);
+
+  kl_cv = lv_canvas_create(scr_kl);
+  lv_canvas_set_buffer(kl_cv, g_klBuf, 72, 90, LV_IMG_CF_TRUE_COLOR);
+  lv_obj_set_pos(kl_cv, 84, 95);   /* zoom 2: center = pos + pivot(36,45) = (120,140); display x48..192 y50..230 */
+  lv_img_set_zoom(kl_cv, 512);
+
+  {
+    lv_obj_t *ov = lv_obj_create(scr_kl);
+    lv_obj_set_pos(ov, 48, 50);
+    lv_obj_set_size(ov, 144, 180);
+    lv_obj_set_style_bg_opa(ov, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(ov, 0, 0);
+    lv_obj_set_style_pad_all(ov, 0, 0);
+    lv_obj_clear_flag(ov, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(ov, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(ov, kl_tap_cb, LV_EVENT_CLICKED, NULL);
+  }
+
+  lbl_klInfo = mk_label(scr_kl, "步数 0", &font_multi16, 0x9FB0C0, 4, 232);
+  mk_label(scr_kl, "先点方块 再按方向键", &font_multi16, 0x5A6B7A, 66, 232);
+
+  mk_sym_btn(scr_kl, 95, 252, 50, 26, 0x26313E, LV_SYMBOL_UP, kl_up_cb);
+  mk_sym_btn(scr_kl, 37, 280, 50, 26, 0x26313E, LV_SYMBOL_LEFT, kl_left_cb);
+  mk_sym_btn(scr_kl, 95, 280, 50, 26, 0x26313E, LV_SYMBOL_DOWN, kl_down_cb);
+  mk_sym_btn(scr_kl, 153, 280, 50, 26, 0x26313E, LV_SYMBOL_RIGHT, kl_right_cb);
+
+  lbl_klMsg = mk_label(scr_kl, "", &font_multi16, 0xFFD040, 20, 120);
+  lv_obj_set_width(lbl_klMsg, 200);
+  lv_obj_set_style_text_align(lbl_klMsg, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_add_flag(lbl_klMsg, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void home_kl_cb(lv_event_t *e) {
+  if (!scr_kl) build_kl_screen();
+  if (scr_kl) { kl_reset(); lv_scr_load(scr_kl); }
+}
 
 /* ---------- drawing gallery ---------- */
 static lv_obj_t *scr_gallery = NULL;
@@ -2257,11 +3875,10 @@ void setup() {
   build_settings();
   build_wifi();
   build_placeholder();
-  build_bt();
   build_fmt();
+  build_games();
 
   g_prefs.begin("app", true);
-  g_btMode = g_prefs.getBool("bt_on", false);
   g_sleepSec = g_prefs.getInt("sleep", 30);
   if (g_sleepSec != 10 && g_sleepSec != 30 && g_sleepSec != 60) g_sleepSec = 30;
   g_prefs.end();
@@ -2270,17 +3887,8 @@ void setup() {
   g_savedPWD = g_prefs.getString("pwd", "");
   g_prefs.end();
 
-  if (g_btMode) {
-    g_btOn = true;
-    bool ok = SerialBT.begin("CYD-Ebook");
-    Serial.print("BT boot mode, begin="); Serial.print(ok);
-    Serial.print(" heap="); Serial.println(ESP.getFreeHeap());
-    lv_obj_add_state(sw_bt, LV_STATE_CHECKED);
-    lv_scr_load(scr_bt);
-  } else {
-    if (g_savedSSID.length()) { WiFi.mode(WIFI_STA); WiFi.begin(g_savedSSID.c_str(), g_savedPWD.c_str()); }
-    lv_scr_load(scr_home);
-  }
+  if (g_savedSSID.length()) { WiFi.mode(WIFI_STA); WiFi.begin(g_savedSSID.c_str(), g_savedPWD.c_str()); }
+  lv_scr_load(scr_home);
   Serial.println("setup done");
   g_lastAct = millis();
   if (!g_sdOk) sd_warn_show();
@@ -2371,11 +3979,11 @@ void loop() {
   }
 
   // WiFi auto-login / NTP
-  if (!g_btMode && !g_wifiOff && g_savedSSID.length() && WiFi.status() != WL_CONNECTED && millis() - g_lastWifiTry > 10000) {
+  if (!g_wifiOff && g_savedSSID.length() && WiFi.status() != WL_CONNECTED && millis() - g_lastWifiTry > 10000) {
     g_lastWifiTry = millis();
     WiFi.begin(g_savedSSID.c_str(), g_savedPWD.c_str());
   }
-  if (!g_btMode && WiFi.status() == WL_CONNECTED && !g_ntpStarted) {
+  if (WiFi.status() == WL_CONNECTED && !g_ntpStarted) {
     g_ntpStarted = true;
     configTzTime("CST-8", "ntp.aliyun.com", "ntp.tencent.com", "pool.ntp.org");
   }
@@ -2385,34 +3993,10 @@ void loop() {
       Serial.println("NTP ok -> WiFi off");
       WiFi.disconnect(true);
       WiFi.mode(WIFI_OFF);
-      esp_wifi_deinit();
       g_wifiOff = true;
       g_ntpOkAt = 0;
     }
   }
-  // Bluetooth receive
-  if (g_btOn) {
-    bool cl = SerialBT.hasClient();
-    if (cl != g_btClient) {
-      g_btClient = cl;
-      if (lbl_bt_status) lv_label_set_text(lbl_bt_status, cl ? "已连接" : "等待连接...");
-      Serial.print("bt client="); Serial.println(cl);
-    }
-    if (SerialBT.available()) {
-      if (!g_btFile) { g_btFile = SD.open("/bt_in.txt", FILE_WRITE); g_btBytes = 0; }
-      if (g_btFile) {
-        while (SerialBT.available()) { g_btFile.write((uint8_t)SerialBT.read()); g_btBytes++; }
-        g_btLastWrite = millis();
-      }
-    }
-    if (g_btFile && millis() - g_btLastWrite > 1500) {
-      g_btFile.close();
-      char bb[64]; snprintf(bb, sizeof(bb), "已保存 bt_in.txt (%u 字节)", (unsigned)g_btBytes);
-      if (lbl_bt_status) lv_label_set_text(lbl_bt_status, bb);
-      Serial.print("BT saved "); Serial.println(g_btBytes);
-    }
-  }
-
   // USB power detect on IO22 (digital: HIGH = USB 5V present via divider)
   {
     static unsigned long lastUsb = 0;
