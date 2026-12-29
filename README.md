@@ -70,6 +70,7 @@ ESP32 Arduino core：esp32:esp32 1.0.4。
 ## 更新日志
 
 ### 2026-12-29
+- 修复：拖动时整个屏幕跟着手指横向滚动 → 全部 25 个 screen 加 lv_obj_clear_flag(scr, LV_OBJ_FLAG_SCROLLABLE)（滚轮/列表不受影响）
 - 移除蓝牙功能（省 ~19KB RAM，固件 1.99MB）
 - 修 32 页窗口末崩溃（延迟删旧屏）
 - 新增 上一页回上一段（load_prev_window + 窗口起点历史）

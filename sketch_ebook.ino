@@ -460,6 +460,7 @@ static void mk_tool_btn(lv_obj_t *p, int x, int w, const char *sym, const char *
 
 static void build_home() {
   scr_home = lv_obj_create(NULL);
+  lv_obj_clear_flag(scr_home, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_set_style_bg_color(scr_home, lv_color_hex(0x1C2430), 0);
   add_statusbar(scr_home);
   mk_label(scr_home, "请选择阅读模式", &font_ui22, 0xFFFFFF, 44, 30);
@@ -520,6 +521,7 @@ static void wifi_row_cb(lv_event_t *e) { show_wifi(); }
 
 static void build_settings() {
   scr_settings = lv_obj_create(NULL);
+  lv_obj_clear_flag(scr_settings, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_set_style_bg_color(scr_settings, lv_color_hex(0x1C2430), 0);
   add_statusbar(scr_settings);
   mk_label(scr_settings, "设置", &font_ui22, 0xFFFFFF, 92, 24);
@@ -631,6 +633,7 @@ static void show_wifi() {
 
 static void build_wifi() {
   scr_wifi = lv_obj_create(NULL);
+  lv_obj_clear_flag(scr_wifi, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_set_style_bg_color(scr_wifi, lv_color_hex(0x1C2430), 0);
   add_statusbar(scr_wifi);
   mk_label(scr_wifi, "选择网络", &font_ui22, 0xFFFFFF, 74, 24);
@@ -665,6 +668,7 @@ static void show_pass_screen(const String &ssid) {
   g_wifiSSID = ssid;
   if (scr_pass) { lv_obj_del(scr_pass); scr_pass = NULL; }
   scr_pass = lv_obj_create(NULL);
+  lv_obj_clear_flag(scr_pass, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_set_style_bg_color(scr_pass, lv_color_hex(0x1C2430), 0);
   char h[80]; snprintf(h, sizeof(h), "连接: %s", ssid.c_str());
   mk_label(scr_pass, h, &font_multi16, 0xFFFFFF, 4, 2);
@@ -763,6 +767,7 @@ static lv_obj_t *mk_fmt_btn(lv_obj_t *p, int x, int y, int w, int h, uint32_t bg
 
 static void build_fmt() {
   scr_fmt = lv_obj_create(NULL);
+  lv_obj_clear_flag(scr_fmt, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_set_style_bg_color(scr_fmt, lv_color_hex(0x1C2430), 0);
   add_statusbar(scr_fmt);
   lv_obj_t *back = mk_label(scr_fmt, LV_SYMBOL_LEFT, NULL, 0xFFFFFF, 8, 30);
@@ -809,6 +814,7 @@ static void build_fmt() {
 /* ---------- placeholder ---------- */
 static void build_placeholder() {
   scr_placeholder = lv_obj_create(NULL);
+  lv_obj_clear_flag(scr_placeholder, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_set_style_bg_color(scr_placeholder, lv_color_hex(0x1C2430), 0);
   add_statusbar(scr_placeholder);
   lbl_placeholder_msg = mk_label(scr_placeholder, "开发中", &font_ui22, 0xFFFFFF, 20, 120);
@@ -1111,6 +1117,7 @@ static lv_obj_t *mk_nav_btn(lv_obj_t *p, int x, int y, int w, int h, bool arrowL
 static void build_reader_screen() {
   if (scr_reader) { purge_status(scr_reader); g_oldReaderScr = scr_reader; scr_reader = NULL; }
   scr_reader = lv_obj_create(NULL);
+  lv_obj_clear_flag(scr_reader, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_set_style_bg_color(scr_reader, lv_color_hex(0x1C2430), 0);
   add_statusbar(scr_reader);
 
@@ -1195,6 +1202,7 @@ static lv_obj_t *mk_chapter_row(int posY, int idx) {
 static void build_chapter_screen() {
   if (scr_list) { purge_status(scr_list); lv_obj_del(scr_list); scr_list = NULL; }
   scr_list = lv_obj_create(NULL);
+  lv_obj_clear_flag(scr_list, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_set_style_bg_color(scr_list, lv_color_hex(0x1C2430), 0);
   add_statusbar(scr_list);
 
@@ -1248,6 +1256,7 @@ static void booklist_exit_cb(lv_event_t *e) {
 static void build_booklist() {
   if (scr_booklist) { purge_status(scr_booklist); lv_obj_del(scr_booklist); scr_booklist = NULL; }
   scr_booklist = lv_obj_create(NULL);
+  lv_obj_clear_flag(scr_booklist, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_set_style_bg_color(scr_booklist, lv_color_hex(0x1C2430), 0);
   add_statusbar(scr_booklist);
   mk_label(scr_booklist, "选择书籍", &font_ui22, 0xFFFFFF, 76, 24);
@@ -1401,6 +1410,7 @@ static void comic_reader_exit_cb(lv_event_t *e) { build_comiclist(); lv_scr_load
 static void build_comic_reader_screen() {
   if (scr_comicreader) { purge_status(scr_comicreader); lv_obj_del(scr_comicreader); scr_comicreader = NULL; }
   scr_comicreader = lv_obj_create(NULL);
+  lv_obj_clear_flag(scr_comicreader, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_set_style_bg_color(scr_comicreader, lv_color_hex(0x1C2430), 0);
   add_statusbar(scr_comicreader);
   mk_nav_btn(scr_comicreader, 2, 22, 70, 28, true, "上一页", comic_prev_page_cb);
@@ -1573,6 +1583,7 @@ static void comic_exit_cb(lv_event_t *e) { lv_scr_load(scr_home); }
 static void build_comiclist() {
   if (scr_comiclist) { purge_status(scr_comiclist); lv_obj_del(scr_comiclist); scr_comiclist = NULL; }
   scr_comiclist = lv_obj_create(NULL);
+  lv_obj_clear_flag(scr_comiclist, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_set_style_bg_color(scr_comiclist, lv_color_hex(0x1C2430), 0);
   add_statusbar(scr_comiclist);
   mk_label(scr_comiclist, "漫画选择", &font_ui22, 0xFFFFFF, 68, 24);
@@ -1632,6 +1643,7 @@ static void sleepsel_click_cb(lv_event_t *e) {
 static void build_sleepsel() {
   if (scr_sleepsel) { purge_status(scr_sleepsel); lv_obj_del(scr_sleepsel); scr_sleepsel = NULL; }
   scr_sleepsel = lv_obj_create(NULL);
+  lv_obj_clear_flag(scr_sleepsel, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_set_style_bg_color(scr_sleepsel, lv_color_hex(0x1C2430), 0);
   add_statusbar(scr_sleepsel);
   mk_label(scr_sleepsel, "定时息屏", &font_ui22, 0xFFFFFF, 76, 24);
@@ -1863,6 +1875,7 @@ static bool build_draw_screen() {
   Serial.print("draw malloc ok h="); Serial.println(g_drawH);
 
   scr_draw = lv_obj_create(NULL);
+  lv_obj_clear_flag(scr_draw, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_set_style_bg_color(scr_draw, lv_color_hex(0x1C2430), 0);
   add_statusbar(scr_draw);
   mk_fmt_btn(scr_draw, 2, 22, 56, 26, 0x2F9BFF, "返回", draw_exit_cb);
@@ -2021,6 +2034,7 @@ static void build_snake_screen() {
   g_snBuf = (uint16_t *)malloc(120 * 100 * 2);
   if (!g_snBuf) { Serial.println("snake malloc FAIL"); return; }
   scr_snake = lv_obj_create(NULL);
+  lv_obj_clear_flag(scr_snake, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_set_style_bg_color(scr_snake, lv_color_hex(0x1C2430), 0);
   add_statusbar(scr_snake);
   mk_fmt_btn(scr_snake, 2, 22, 56, 26, 0x2F9BFF, "返回", snake_exit_cb);
@@ -2097,6 +2111,7 @@ static lv_obj_t *game_menu_tile(lv_obj_t *p, int x, int y, int w, int h, const c
 
 static void build_games() {
   scr_games = lv_obj_create(NULL);
+  lv_obj_clear_flag(scr_games, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_set_style_bg_color(scr_games, lv_color_hex(0x1C2430), 0);
   add_statusbar(scr_games);
   mk_fmt_btn(scr_games, 2, 22, 56, 26, 0x2F9BFF, "返回", games_back_cb);
@@ -2296,6 +2311,7 @@ static void build_gm_screen() {
   g_gmBuf = (uint16_t *)malloc(GOMOKU_PX * GOMOKU_PX * 2);
   if (!g_gmBuf) { Serial.println("gm malloc FAIL"); return; }
   scr_gm = lv_obj_create(NULL);
+  lv_obj_clear_flag(scr_gm, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_set_style_bg_color(scr_gm, lv_color_hex(0x1C2430), 0);
   add_statusbar(scr_gm);
   mk_fmt_btn(scr_gm, 2, 22, 56, 26, 0x2F9BFF, "返回", gm_exit_cb);
@@ -2504,6 +2520,7 @@ static void build_ms_screen() {
   g_msBuf = (uint16_t *)malloc(MS_PX * MS_PX * 2);
   if (!g_msBuf) { Serial.println("ms malloc FAIL"); return; }
   scr_ms = lv_obj_create(NULL);
+  lv_obj_clear_flag(scr_ms, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_set_style_bg_color(scr_ms, lv_color_hex(0x1C2430), 0);
   add_statusbar(scr_ms);
   mk_fmt_btn(scr_ms, 2, 22, 56, 26, 0x2F9BFF, "返回", ms_exit_cb);
@@ -2677,6 +2694,7 @@ static void build_g2_screen() {
   g_g2Buf = (uint16_t *)malloc(112 * 112 * 2);
   if (!g_g2Buf) { Serial.println("g2 malloc FAIL"); return; }
   scr_g2 = lv_obj_create(NULL);
+  lv_obj_clear_flag(scr_g2, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_set_style_bg_color(scr_g2, lv_color_hex(0x1C2430), 0);
   add_statusbar(scr_g2);
   mk_fmt_btn(scr_g2, 2, 22, 56, 26, 0x2F9BFF, "返回", g2_exit_cb);
@@ -2864,6 +2882,7 @@ static void build_tt_screen() {
   g_ttBuf = (uint16_t *)malloc(TT_PXW * TT_PXH * 2);
   if (!g_ttBuf) { Serial.println("tt malloc FAIL"); return; }
   scr_tt = lv_obj_create(NULL);
+  lv_obj_clear_flag(scr_tt, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_set_style_bg_color(scr_tt, lv_color_hex(0x1C2430), 0);
   add_statusbar(scr_tt);
   mk_fmt_btn(scr_tt, 2, 22, 56, 26, 0x2F9BFF, "返回", tt_exit_cb);
@@ -3020,6 +3039,7 @@ static void build_bk_screen() {
   g_bkBuf = (uint16_t *)malloc(BK_W * BK_H * 2);
   if (!g_bkBuf) { Serial.println("bk malloc FAIL"); return; }
   scr_bk = lv_obj_create(NULL);
+  lv_obj_clear_flag(scr_bk, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_set_style_bg_color(scr_bk, lv_color_hex(0x1C2430), 0);
   add_statusbar(scr_bk);
   mk_fmt_btn(scr_bk, 2, 22, 56, 26, 0x2F9BFF, "返回", bk_exit_cb);
@@ -3209,6 +3229,7 @@ static void build_sk_screen() {
   g_skBuf = (uint16_t *)malloc(SK_PX * SK_PY * 2);
   if (!g_skBuf) { Serial.println("sk malloc FAIL"); return; }
   scr_sk = lv_obj_create(NULL);
+  lv_obj_clear_flag(scr_sk, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_set_style_bg_color(scr_sk, lv_color_hex(0x1C2430), 0);
   add_statusbar(scr_sk);
   mk_fmt_btn(scr_sk, 2, 22, 56, 26, 0x2F9BFF, "返回", sk_exit_cb);
@@ -3363,6 +3384,7 @@ static void ttt_exit_cb(lv_event_t *e) {
 static void build_ttt_screen() {
   if (scr_ttt) return;
   scr_ttt = lv_obj_create(NULL);
+  lv_obj_clear_flag(scr_ttt, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_set_style_bg_color(scr_ttt, lv_color_hex(0x1C2430), 0);
   add_statusbar(scr_ttt);
   mk_fmt_btn(scr_ttt, 2, 22, 56, 26, 0x2F9BFF, "返回", ttt_exit_cb);
@@ -3483,6 +3505,7 @@ static void mm_exit_cb(lv_event_t *e) {
 static void build_mm_screen() {
   if (scr_mm) return;
   scr_mm = lv_obj_create(NULL);
+  lv_obj_clear_flag(scr_mm, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_set_style_bg_color(scr_mm, lv_color_hex(0x1C2430), 0);
   add_statusbar(scr_mm);
   mk_fmt_btn(scr_mm, 2, 22, 56, 26, 0x2F9BFF, "返回", mm_exit_cb);
@@ -3651,6 +3674,7 @@ static void build_kl_screen() {
   g_klBuf = (uint16_t *)malloc(72 * 90 * 2);
   if (!g_klBuf) { Serial.println("kl malloc FAIL"); return; }
   scr_kl = lv_obj_create(NULL);
+  lv_obj_clear_flag(scr_kl, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_set_style_bg_color(scr_kl, lv_color_hex(0x1C2430), 0);
   add_statusbar(scr_kl);
   mk_fmt_btn(scr_kl, 2, 22, 56, 26, 0x2F9BFF, "返回", kl_exit_cb);
@@ -3775,6 +3799,7 @@ static bool build_gallery() {
   if (!g_galBuf) g_galBuf = (uint16_t *)malloc(120 * 80 * 2);
   if (!g_galBuf) { Serial.println("gal malloc fail"); return false; }
   scr_gallery = lv_obj_create(NULL);
+  lv_obj_clear_flag(scr_gallery, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_set_style_bg_color(scr_gallery, lv_color_hex(0x1C2430), 0);
   add_statusbar(scr_gallery);
   mk_fmt_btn(scr_gallery, 2, 22, 56, 26, 0x2F9BFF, "返回", gal_exit_cb);
