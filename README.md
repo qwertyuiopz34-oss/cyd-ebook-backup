@@ -85,3 +85,27 @@ ESP32 Arduino core：esp32:esp32 1.0.4。
 ## License
 
 MIT License（见 LICENSE 文件）
+
+### 2026-12-30
+- 阅读器：页码改为「第 X / Y 页 + 全书 %」（不再跳页）；进度格式改为 path|winStart|chapter|page；每 5 秒自动保存 + 「保存」按钮 + 退出保存
+- 修复整屏拖动跟着走的问题：所有 screen 清 LV_OBJ_FLAG_SCROLLABLE
+- 触摸：60ms 粘性按压抗电阻屏掉触；跳一跳单独 400ms 蓄力判定；触摸震动 350ms 防抖
+- 新游戏：象棋（双人 / 人机，2 层搜索 AI）、消消乐（6×7 三色，连消闪白特效，自动重排）、迷宫（8×10 随机生成 + BFS 答案，点格子 / 滑动 / 方向键）、跳一跳（伪 3D 等距方块，蓄力条 + 目标刻度）、保卫萝卜（10 关塔防：3 种塔 / 8 塔位 / 5→12 波 / 升级）、我的世界（2D 沙盒：60×24 世界 + 镜头跟随、挖掘时间、背包格子、8 条配方合成、工具效果、昼夜 180s、20 血 + 摔伤 / 回血 / 复活、自动跳跃、存档 /mc_save.bin / 读档 / 新世界）
+- 各游戏胜利震动
+- lv_conf.h：LV_MEM_CUSTOM=1（LVGL 改用 heap 分配，避免原 48K 静态池爆内存导致卡死）
+
+## ⚠️ 重要：编译前先把 lv_conf.h 放到 Arduino 的 libraries 里
+
+LVGL 编译时只会去 Arduino 库目录找配置（`lv_conf_internal.h` 用 `__has_include("lv_conf.h")` / `../../lv_conf.h`），
+**放在 sketch 文件夹里的 lv_conf.h 不会生效**。
+
+把本目录的 `lv_conf.h` 复制到：
+
+- `C:\Users\<用户名>\Documents\Arduino\libraries\lv_conf.h`（与 lvgl 文件夹同级）
+
+或者直接双击本目录下的 **`install_lv_conf.bat`**（自动复制到上面这个位置）。
+
+关键设置：`#define LV_MEM_CUSTOM 1` —— LVGL 用 heap 的 malloc 分配；如果还用默认的 48KB 静态池，
+新加的游戏（象棋/消消乐/我的世界…）会因 LVGL 内存不足卡死。
+
+（`lv_conf.h` 里的 LV_MEM_SIZE 在 LV_MEM_CUSTOM=1 时不重要，可不管。）
