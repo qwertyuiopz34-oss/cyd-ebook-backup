@@ -109,3 +109,9 @@ LVGL 编译时只会去 Arduino 库目录找配置（`lv_conf_internal.h` 用 `_
 新加的游戏（象棋/消消乐/我的世界…）会因 LVGL 内存不足卡死。
 
 （`lv_conf.h` 里的 LV_MEM_SIZE 在 LV_MEM_CUSTOM=1 时不重要，可不管。）
+
+### 2026-12-30（晚）
+- 阅读器：全书总页数扫描（scan_book_pages：打开书时逐窗口 splitChapters + paginate 累加 → g_totalPages），页码 `第 X / 全书总页 页 P%` 跨窗口/章节连续；扫描时屏幕中间显示「正在统计页数 xx%」浮层
+- 游戏选择页改为手动滚动（20ms 定时器读触摸位移 → lv_obj_scroll_to_y，反向 + 惯性 0.90），关掉原生 draggable scroll；拖动后 250ms 内忽略点击防误触
+- 我的世界 dirty 重绘（g_mcRev/g_mcNeedDraw，不动不重画）；保卫萝卜空闲/等波次/通关/过关过渡不再每帧 td_draw
+- 存档格式：/mc_save.bin（1506 字节，magic 0x4D435334，小端）：world 1440B + inv uint16[19] + px/py/vy float + sel/mode/hp int
